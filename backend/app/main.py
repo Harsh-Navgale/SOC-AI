@@ -1711,14 +1711,12 @@ async def requeue_incident(incident_id: str, user: dict = Depends(require_auth))
 
 @app.get("/api/ai/models")
 async def ai_models(_user: dict = Depends(require_auth)):
-    """Every model an analyst can pick for a single Ask AI query — only attempted when a Bedrock
-    session is actually connected, so an unconnected Bedrock never triggers a live AWS call just
-    from opening this page. Each entry has {"name", "label", "provider"} — "label" is a
-    human-readable name since real Bedrock model ids are long.
+    """Every model an analyst can pick for a single Ask AI query. Each entry has
+    {"name", "label", "provider"} — "label" is a human-readable name since real Bedrock model ids
+    are long. No upfront "is a dashboard session connected" gate here — bedrock_client.list_models()
+    already resolves dashboard-session-or-.env credentials itself (same precedence System Health
+    and every other Bedrock call use) and raises its own clear error if truly nothing is configured.
     """
-    if bedrock_session.get_credentials() is None:
-        raise HTTPException(status_code=503, detail="No AI models available (Bedrock not connected)")
-
     try:
         models = [
             {"name": f"bedrock:{m['model_id']}", "label": m["label"], "provider": "bedrock"}
