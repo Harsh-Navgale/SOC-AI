@@ -39,6 +39,19 @@ _IP_FALLBACK_FIELDS = [
 # us-east-1-style "...ec2.internal" suffix, which uses the same "ip-a-b-c-d." prefix).
 _AWS_INTERNAL_HOSTNAME_RE = re.compile(r"^ip-(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})\.")
 
+# Some inventory exports store the IP column itself dash-separated (e.g. "172-16-72-220"
+# instead of "172.16.72.220") — filename/hostname-safe formatting some CMDB/export tools use.
+# asset_cache.py's lookup key is the dotted Wazuh source IP, so this must be normalized back
+# to dots at extraction time or the record silently never matches any alert.
+_DASH_IPV4_RE = re.compile(r"^(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})$")
+
+
+def _normalize_dash_ip(value: str | None) -> str | None:
+    if not value:
+        return value
+    match = _DASH_IPV4_RE.match(value.strip())
+    return ".".join(match.groups()) if match else value
+
 
 _AUTH_ERROR_CODES = {
     "ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId",
@@ -150,7 +163,7 @@ def _derive_ip_from_aws_hostname(hostname: str | None) -> str | None:
 def _extract_ip(record: dict) -> str | None:
     direct = find_field(record, [f for f in _IP_FALLBACK_FIELDS if f])
     if direct:
-        return direct
+        return _normalize_dash_ip(direct)
     # Last resort: no explicit IP column matched (missing, blank, or unrecognized field
     # name) — if the hostname follows AWS's auto-generated EC2 DNS naming convention, the
     # private IP is embedded right in it and can be derived deterministically rather than
