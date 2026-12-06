@@ -15,7 +15,13 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app import bedrock_session
-from app.config import BEDROCK_REGION
+from app.config import (
+    BEDROCK_REGION,
+    AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY,
+    AWS_SESSION_TOKEN,
+    AWS_BEARER_TOKEN_BEDROCK,
+)
 
 # boto3 has no way to pass a Bedrock API key (bearer token) directly to client()/Session() as of
 # this writing — it's only ever picked up from this process environment variable. See
