@@ -119,6 +119,7 @@ class ExclusionRuleRequest(BaseModel):
     description: Optional[str] = None
     rule_id: Optional[str] = None
     rule_description: Optional[str] = None
+    rule_group: Optional[str] = None
     ip: Optional[str] = None
     ip_field: Literal["source_ip", "agent.ip"] = "source_ip"
 

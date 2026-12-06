@@ -659,12 +659,13 @@ async def get_debug_diagnostics(_admin: dict = Depends(require_admin)):
 
 @app.post("/api/exclusion-rules")
 async def create_exclusion_rule(payload: ExclusionRuleRequest, admin: dict = Depends(require_admin)):
-    has_structured_field = any([payload.rule_id, payload.rule_description, payload.ip])
+    has_structured_field = any([payload.rule_id, payload.rule_description, payload.rule_group, payload.ip])
     if not has_structured_field and not (payload.description or "").strip():
-        raise HTTPException(status_code=422, detail="Provide a description or at least one of rule ID / rule description / IP")
+        raise HTTPException(status_code=422, detail="Provide a description or at least one of rule ID / rule description / rule group / IP")
     doc = await exclusion_rules_module.create_rule(
         payload.description, admin["username"],
         rule_id=payload.rule_id, rule_description=payload.rule_description,
+        rule_group=payload.rule_group,
         ip=payload.ip, ip_field=payload.ip_field,
     )
     await audit.log_action(admin["username"], "exclusion_rule.create", target=doc["_id"], details={"description": doc["description"]})

@@ -15,6 +15,7 @@ export default function ExclusionRules() {
   const [label, setLabel] = useState('')
   const [ruleId, setRuleId] = useState('')
   const [ruleDescription, setRuleDescription] = useState('')
+  const [ruleGroup, setRuleGroup] = useState('')
   const [ip, setIp] = useState('')
   const [ipField, setIpField] = useState('source_ip')
   const [saving, setSaving] = useState(false)
@@ -31,7 +32,7 @@ export default function ExclusionRules() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const canSave = Boolean(ruleId.trim() || ruleDescription.trim() || ip.trim())
+  const canSave = Boolean(ruleId.trim() || ruleDescription.trim() || ruleGroup.trim() || ip.trim())
 
   const handleCreate = async (e) => {
     e.preventDefault()
@@ -42,6 +43,7 @@ export default function ExclusionRules() {
         description: label.trim() || undefined,
         rule_id: ruleId.trim() || undefined,
         rule_description: ruleDescription.trim() || undefined,
+        rule_group: ruleGroup.trim() || undefined,
         ip: ip.trim() || undefined,
         ip_field: ipField,
       })
@@ -49,6 +51,7 @@ export default function ExclusionRules() {
       setLabel('')
       setRuleId('')
       setRuleDescription('')
+      setRuleGroup('')
       setIp('')
       load()
     } catch (err) {
@@ -110,6 +113,13 @@ export default function ExclusionRules() {
             value={ruleDescription}
             onChange={(e) => setRuleDescription(e.target.value)}
             placeholder="Rule description contains..."
+          />
+          <input
+            className="search-input"
+            style={{ minWidth: 120, flex: '1 1 120px' }}
+            value={ruleGroup}
+            onChange={(e) => setRuleGroup(e.target.value)}
+            placeholder="Rule group (e.g. sca)"
           />
           <input
             className="search-input"

@@ -22,7 +22,7 @@ exclusion_rules = db["exclusion_rules"]
 
 # Kept intentionally small — a field/operator vocabulary a 3-4B CPU model can reliably pick
 # from, matched by both the correlator (Python) and this structuring prompt.
-ALLOWED_FIELDS = ["rule.description", "rule.id", "agent.name", "agent.ip", "source_ip", "mitre.tactic"]
+ALLOWED_FIELDS = ["rule.description", "rule.id", "rule.groups", "agent.name", "agent.ip", "source_ip", "mitre.tactic"]
 ALLOWED_OPERATORS = ["contains", "equals"]
 
 STRUCTURING_PROMPT = """You turn a security analyst's plain-language description of alerts to
@@ -32,6 +32,8 @@ Allowed fields: {fields}
 Allowed operators: {operators}
 - "source_ip" is the alert's source IP address.
 - "mitre.tactic" matches against the alert's MITRE ATT&CK tactic(s).
+- "rule.groups" matches against the Wazuh rule group(s) tagging the alert (e.g. "sca" for
+  Security Configuration Assessment, "rootcheck", "vulnerability-detector").
 - Use "contains" for partial/substring matches, "equals" for an exact match.
 
 Analyst's description:
@@ -102,6 +104,7 @@ def _describe_criteria(criteria: list[dict]) -> str:
 async def create_rule(
     description: Optional[str], created_by: str, *,
     rule_id: Optional[str] = None, rule_description: Optional[str] = None,
+    rule_group: Optional[str] = None,
     ip: Optional[str] = None, ip_field: str = "source_ip",
 ) -> dict:
     """Structured mode (any of rule_id/rule_description/ip given) builds criteria directly and
@@ -115,6 +118,8 @@ async def create_rule(
         manual_criteria.append({"field": "rule.id", "operator": "equals", "value": rule_id.strip()})
     if rule_description and rule_description.strip():
         manual_criteria.append({"field": "rule.description", "operator": "contains", "value": rule_description.strip()})
+    if rule_group and rule_group.strip():
+        manual_criteria.append({"field": "rule.groups", "operator": "contains", "value": rule_group.strip()})
     if ip and ip.strip():
         manual_criteria.append({"field": ip_field, "operator": "equals", "value": ip.strip()})
 
