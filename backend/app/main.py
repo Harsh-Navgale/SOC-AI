@@ -34,6 +34,7 @@ from app.db import raw_alerts, incidents, users, conversations, system_heartbeat
 from app.schemas import (
     AskRequest,
     AskResponse,
+    IngestRequest,
     ConversationSummary,
     ConversationDetail,
     RenameConversationRequest,
