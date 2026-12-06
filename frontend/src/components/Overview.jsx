@@ -4,6 +4,7 @@ import TrendChart from './charts/TrendChart.jsx'
 import BarList from './charts/BarList.jsx'
 import { SkeletonKpiRow, SkeletonBlock } from './Skeleton.jsx'
 import { useToast } from '../ToastContext.jsx'
+import { useLiveEvents } from '../LiveConnectionContext.jsx'
 import { IconIncidents, IconClock, IconAlerts, IconHealth, IconQueue, IconExclude } from './icons.jsx'
 
 function buildHourlyBuckets(alerts) {
