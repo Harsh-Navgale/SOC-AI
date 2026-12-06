@@ -9,6 +9,8 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.config import AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+
 SESSION_TTL_SECONDS = 12 * 60 * 60  # 12 hours
 
 _session: dict = {
@@ -51,8 +53,14 @@ def get_credentials() -> Optional[dict]:
 
 def status() -> dict:
     if not _is_valid():
+        # No dashboard session — fall back to reporting whichever .env credentials would
+        # actually be used by s3_inventory.py's _client(), so the UI doesn't show "not connected"
+        # while requests are in fact being served from .env.
+        if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+            return {"configured": True, "expires_at": None, "source": "env"}
         return {"configured": False, "expires_at": None}
     return {
         "configured": True,
         "expires_at": datetime.fromtimestamp(_session["expires_at"], tz=timezone.utc).isoformat(),
+        "source": "dashboard",
     }

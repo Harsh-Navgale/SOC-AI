@@ -18,6 +18,9 @@ from app.config import (
     S3_INVENTORY_IP_FIELD,
     AWS_DEFAULT_REGION,
     AWS_S3_ENDPOINT_URL,
+    AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY,
+    AWS_SESSION_TOKEN,
 )
 
 logger = logging.getLogger("soc.s3_inventory")
@@ -62,21 +65,33 @@ class S3AuthenticationFailed(Exception):
 def _client():
     creds = aws_session.get_credentials()
     if creds is None:
-        raise S3CredentialsRequired("AWS session not connected or expired")
+        # Dashboard session absent/expired (it's in-memory only and doesn't survive a backend
+        # restart) — fall back to permanent .env credentials, same precedence bedrock_client.py's
+        # _apply_credentials() already uses for Bedrock.
+        if not (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY):
+            raise S3CredentialsRequired("AWS session not connected or expired")
+        kwargs = {
+            "aws_access_key_id": AWS_ACCESS_KEY_ID,
+            "aws_secret_access_key": AWS_SECRET_ACCESS_KEY,
+            "region_name": AWS_DEFAULT_REGION,
+        }
+        if AWS_SESSION_TOKEN:
+            kwargs["aws_session_token"] = AWS_SESSION_TOKEN
+    else:
+        region = creds.get("region") or AWS_DEFAULT_REGION
+        kwargs = {
+            "aws_access_key_id": creds["access_key_id"],
+            "aws_secret_access_key": creds["secret_access_key"],
+            "region_name": region,
+        }
+        if creds.get("session_token"):
+            kwargs["aws_session_token"] = creds["session_token"]
 
-    region = creds.get("region") or AWS_DEFAULT_REGION
-    kwargs = {
-        "aws_access_key_id": creds["access_key_id"],
-        "aws_secret_access_key": creds["secret_access_key"],
-        "region_name": region,
-    }
     if AWS_S3_ENDPOINT_URL:
         kwargs["endpoint_url"] = AWS_S3_ENDPOINT_URL
         # Non-AWS S3-compatible endpoints (MinIO, this test server) don't resolve
         # virtual-hosted-style URLs (bucket-name.endpoint) — path style always works.
         kwargs["config"] = Config(s3={"addressing_style": "path"})
-    if creds.get("session_token"):
-        kwargs["aws_session_token"] = creds["session_token"]
     return boto3.client("s3", **kwargs)
 
 
