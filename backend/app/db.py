@@ -21,6 +21,7 @@ system_settings = db["system_settings"]
 async def ensure_indexes():
     await raw_alerts.create_index("timestamp")
     await raw_alerts.create_index("correlated")
+    await raw_alerts.create_index("excluded")
     await raw_alerts.create_index(
         "ingested_at",
         expireAfterSeconds=RAW_ALERT_RETENTION_DAYS * 24 * 60 * 60,
