@@ -1828,12 +1828,11 @@ async def ai_embedding_models(_user: dict = Depends(require_auth)):
     """
     models = []
 
-    if bedrock_session.get_credentials() is not None:
-        try:
-            for m in await bedrock_client.list_embedding_models():
-                models.append({"name": f"bedrock:{m['model_id']}", "label": m["label"], "provider": "bedrock"})
-        except Exception as exc:
-            logger.warning("Failed to list Bedrock embedding models: %s", exc)
+    try:
+        for m in await bedrock_client.list_embedding_models():
+            models.append({"name": f"bedrock:{m['model_id']}", "label": m["label"], "provider": "bedrock"})
+    except Exception as exc:
+        logger.warning("Failed to list Bedrock embedding models: %s", exc)
 
     return models
 
