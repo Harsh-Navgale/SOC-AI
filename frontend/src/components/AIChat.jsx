@@ -448,7 +448,10 @@ function BedrockSettingsCard({ models }) {
         <div className="card" style={{ maxWidth: 560 }}>
           <h3 style={{ margin: '0 0 10px' }}>Bedrock</h3>
           <p className="muted" style={{ marginTop: 0 }}>
-            Connected via {status.auth_mode === 'api_key' ? 'API key' : 'IAM access key'}, until {new Date(status.expires_at).toLocaleString()}.
+            Connected via {status.auth_mode === 'api_key' ? 'API key' : 'IAM access key'}
+            {status.expires_at
+              ? ` (dashboard session), until ${new Date(status.expires_at).toLocaleString()}.`
+              : ' (.env credentials, no expiry).'}
           </p>
         </div>
       ) : (
