@@ -309,6 +309,7 @@ export const renameConversation = (id, title) =>
 export const deleteConversation = (id) => request(`/conversations/${id}`, { method: 'DELETE' })
 
 export const getSystemHealth = () => request('/system/health')
+export const getOverviewStats = () => request('/overview/stats')
 export const diagnoseSystemHealth = () => request('/system/health/diagnose', { method: 'POST' })
 
 export const getAWSStatus = () => request('/integrations/aws/status')

@@ -7,7 +7,7 @@ import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -769,6 +769,117 @@ async def list_alerts(
     cursor = raw_alerts.find(query).sort("timestamp", -1).skip(skip).limit(limit)
     items = [doc async for doc in cursor]
     return {"items": items, "total": total}
+
+
+def _hourly_trend_buckets(timestamps: list[str]) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    buckets = []
+    for i in range(23, -1, -1):
+        bucket_time = now - timedelta(hours=i)
+        buckets.append({"label": bucket_time.strftime("%H:%M"), "value": 0})
+    for ts in timestamps:
+        try:
+            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except (ValueError, AttributeError):
+            continue
+        hours_ago = int((now - t).total_seconds() // 3600)
+        if 0 <= hours_ago < 24:
+            buckets[23 - hours_ago]["value"] += 1
+    return buckets
+
+
+def _top_n(counts: dict, n: int = 6) -> list[dict]:
+    return [
+        {"label": label, "value": value, "color": "var(--accent)"}
+        for label, value in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:n]
+    ]
+
+
+@app.get("/api/overview/stats")
+async def overview_stats(_user: dict = Depends(require_auth)):
+    """Overview dashboard KPIs/charts, computed from aggregate Mongo queries rather than the
+    frontend fetching every raw_alerts/incidents document — that collection can hold hundreds of
+    thousands of docs, far past what this 256MB-capped backend can hold in memory at once."""
+    total_alerts = await raw_alerts.count_documents({})
+    excluded_alerts = await raw_alerts.count_documents({"excluded": True})
+    in_case_alerts = await raw_alerts.count_documents({"correlated": True, "excluded": {"$ne": True}})
+    pending_alerts = max(0, total_alerts - excluded_alerts - in_case_alerts)
+
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    recent_cursor = raw_alerts.find({"timestamp": {"$gte": since}}, {"timestamp": 1})
+    recent_timestamps = [doc["timestamp"] async for doc in recent_cursor if doc.get("timestamp")]
+
+    # Projected to just the fields compute_risk_score/resolve_target_ip and the breakdowns below
+    # actually read — incidents can carry large embedded fields (investigation text, full alert
+    # lists) that would be wasteful to pull across every case just to tally KPIs.
+    projection = {
+        "case_status": 1, "assigned_to": 1, "notes": 1, "investigation": 1,
+        "severity": 1, "alert_count": 1, "max_level": 1, "source_ip": 1,
+        "unique_values.data.srcip": 1, "mitre_tactics": 1, "rule_description": 1,
+    }
+    inc_cursor = incidents.find({}, projection)
+    all_incidents = [doc async for doc in inc_cursor]
+
+    open_cases = 0
+    status_counts = {"open": 0, "investigating": 0, "closed": 0}
+    near_closure = 0
+    pending_review = 0
+    risk_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    ip_totals: dict = {}
+    rule_totals: dict = {}
+    mitre_totals: dict = {}
+
+    for inc in all_incidents:
+        status = inc.get("case_status") or "open"
+        if status != "closed":
+            open_cases += 1
+        if not inc.get("investigation"):
+            pending_review += 1
+
+        risk = compute_risk_score(inc)
+        risk_counts[risk["label"]] = risk_counts.get(risk["label"], 0) + 1
+
+        if status == "investigating" and (inc.get("assigned_to") or inc.get("notes") or inc.get("investigation")):
+            near_closure += 1
+        else:
+            status_counts[status] = status_counts.get(status, 0) + 1
+
+        ip = inc.get("source_ip") or "unknown"
+        ip_totals[ip] = ip_totals.get(ip, 0) + (inc.get("alert_count") or 1)
+        rule = inc.get("rule_description") or "unknown"
+        rule_totals[rule] = rule_totals.get(rule, 0) + 1
+        for tactic in inc.get("mitre_tactics") or []:
+            mitre_totals[tactic] = mitre_totals.get(tactic, 0) + 1
+
+    return {
+        "totalIncidents": len(all_incidents),
+        "openCases": open_cases,
+        "criticalRisk": risk_counts["critical"],
+        "pendingReview": pending_review,
+        "totalAlerts": total_alerts,
+        "excludedAlerts": excluded_alerts,
+        "severityBreakdown": [
+            {"label": "Critical", "value": risk_counts["critical"], "color": "var(--critical)"},
+            {"label": "High", "value": risk_counts["high"], "color": "var(--serious)"},
+            {"label": "Medium", "value": risk_counts["medium"], "color": "var(--warning)"},
+            {"label": "Low", "value": risk_counts["low"], "color": "var(--good)"},
+        ],
+        "caseStatusBreakdown": [
+            {"label": "Open", "value": status_counts["open"], "color": "var(--accent)"},
+            {"label": "Investigating", "value": status_counts["investigating"], "color": "var(--warning)"},
+            {"label": "Near closure", "value": near_closure, "color": "var(--serious)"},
+            {"label": "Closed", "value": status_counts["closed"], "color": "var(--muted-status)"},
+        ],
+        "alertTriage": [
+            {"label": "Pending", "value": pending_alerts, "color": "var(--accent)"},
+            {"label": "In a case", "value": in_case_alerts, "color": "var(--good)"},
+            {"label": "Excluded", "value": excluded_alerts, "color": "var(--muted-status)"},
+        ],
+        "topIPs": _top_n(ip_totals),
+        "topRules": _top_n(rule_totals),
+        "mitre": _top_n(mitre_totals),
+        "trend": _hourly_trend_buckets(recent_timestamps),
+    }
 
 
 def _pop_alert_id(alert: dict) -> str:

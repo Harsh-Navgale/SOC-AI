@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { getIncidents, getAlerts } from '../api.js'
+import { useEffect, useState } from 'react'
+import { getOverviewStats } from '../api.js'
 import TrendChart from './charts/TrendChart.jsx'
 import BarList from './charts/BarList.jsx'
 import { SkeletonKpiRow, SkeletonBlock } from './Skeleton.jsx'
@@ -7,92 +7,19 @@ import { useToast } from '../ToastContext.jsx'
 import { useLiveEvents } from '../LiveConnectionContext.jsx'
 import { IconIncidents, IconClock, IconAlerts, IconHealth, IconQueue, IconExclude } from './icons.jsx'
 
-function buildHourlyBuckets(alerts) {
-  const now = new Date()
-  const buckets = []
-  for (let i = 23; i >= 0; i--) {
-    const bucketTime = new Date(now.getTime() - i * 3600000)
-    buckets.push({
-      label: bucketTime.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }),
-      value: 0,
-    })
-  }
-  alerts.forEach((a) => {
-    if (!a.timestamp) return
-    const t = new Date(a.timestamp)
-    if (Number.isNaN(t.getTime())) return
-    const hoursAgo = Math.floor((now - t) / 3600000)
-    if (hoursAgo >= 0 && hoursAgo < 24) {
-      buckets[23 - hoursAgo].value += 1
-    }
-  })
-  return buckets
-}
-
-function topSourceIPs(incidents) {
-  const totals = {}
-  incidents.forEach((inc) => {
-    const ip = inc.source_ip || 'unknown'
-    totals[ip] = (totals[ip] || 0) + (inc.alert_count || 1)
-  })
-  return Object.entries(totals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([label, value]) => ({ label, value, color: 'var(--accent)' }))
-}
-
-function mitreBreakdown(incidents) {
-  const totals = {}
-  incidents.forEach((inc) => {
-    (inc.mitre_tactics || []).forEach((tactic) => {
-      totals[tactic] = (totals[tactic] || 0) + 1
-    })
-  })
-  return Object.entries(totals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([label, value]) => ({ label, value, color: 'var(--accent)' }))
-}
-
-function topRules(incidents) {
-  const totals = {}
-  incidents.forEach((inc) => {
-    const rule = inc.rule_description || 'unknown'
-    totals[rule] = (totals[rule] || 0) + 1
-  })
-  return Object.entries(totals)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([label, value]) => ({ label, value, color: 'var(--accent)' }))
-}
-
-// A case counts as "near closure" once it's actively being worked (an analyst assigned, a note
-// added, or the AI has already produced a report) but hasn't been closed yet — distinct from a
-// plain "investigating" case that no one has touched. Every case falls into exactly one of the
-// four buckets below, so they still sum to the total (no double-counting against "Investigating").
-function isNearClosure(inc) {
-  return (
-    (inc.case_status || 'open') === 'investigating' &&
-    Boolean(inc.assigned_to || (inc.notes && inc.notes.length > 0) || inc.investigation)
-  )
-}
-
 export default function Overview() {
-  const [incidents, setIncidents] = useState([])
-  const [alerts, setAlerts] = useState([])
+  const [stats, setStats] = useState(null)
   const [loaded, setLoaded] = useState(false)
   const { showToast } = useToast()
 
   useEffect(() => {
     const load = () => {
-      Promise.allSettled([getIncidents({ limit: 5000000 }), getAlerts({ limit: 50000000 })]).then(([incRes, alertRes]) => {
-        if (incRes.status === 'fulfilled') setIncidents(incRes.value.items)
-        if (alertRes.status === 'fulfilled') setAlerts(alertRes.value.items)
-        if (incRes.status === 'rejected' || alertRes.status === 'rejected') {
-          if (!loaded) showToast('Could not load overview data.')
-        }
-        setLoaded(true)
-      })
+      getOverviewStats()
+        .then((res) => setStats(res))
+        .catch((err) => {
+          if (!loaded) showToast(err.message || 'Could not load overview data.')
+        })
+        .finally(() => setLoaded(true))
     }
     load()
     // 60s is now just a fallback in case a push is missed — alerts_changed/incidents_changed
@@ -103,71 +30,13 @@ export default function Overview() {
   }, [])
 
   useLiveEvents('alerts_changed', () => {
-    Promise.allSettled([getIncidents({ limit: 5000000 }), getAlerts({ limit: 50000000 })]).then(([incRes, alertRes]) => {
-      if (incRes.status === 'fulfilled') setIncidents(incRes.value.items)
-      if (alertRes.status === 'fulfilled') setAlerts(alertRes.value.items)
-    })
+    getOverviewStats().then(setStats).catch(() => {})
   })
   useLiveEvents('incidents_changed', () => {
-    getIncidents({ limit: 5000000 }).then((res) => setIncidents(res.items))
+    getOverviewStats().then(setStats).catch(() => {})
   })
 
-  const stats = useMemo(() => {
-    const openCases = incidents.filter((i) => (i.case_status || 'open') !== 'closed').length
-    const pendingReview = incidents.filter((i) => !i.investigation).length
-    const riskCounts = { critical: 0, high: 0, medium: 0, low: 0 }
-    incidents.forEach((i) => {
-      const label = i.risk?.label || 'low'
-      riskCounts[label] = (riskCounts[label] || 0) + 1
-    })
-
-    let nearClosure = 0
-    const statusCounts = { open: 0, investigating: 0, closed: 0 }
-    incidents.forEach((i) => {
-      const s = i.case_status || 'open'
-      if (s === 'investigating' && isNearClosure(i)) {
-        nearClosure += 1
-      } else {
-        statusCounts[s] = (statusCounts[s] || 0) + 1
-      }
-    })
-
-    const excludedAlerts = alerts.filter((a) => a.excluded).length
-    const inCaseAlerts = alerts.filter((a) => a.correlated && !a.excluded).length
-    const pendingAlerts = alerts.length - excludedAlerts - inCaseAlerts
-
-    return {
-      totalIncidents: incidents.length,
-      openCases,
-      criticalRisk: riskCounts.critical,
-      pendingReview,
-      totalAlerts: alerts.length,
-      excludedAlerts,
-      severityBreakdown: [
-        { label: 'Critical', value: riskCounts.critical, color: 'var(--critical)' },
-        { label: 'High', value: riskCounts.high, color: 'var(--serious)' },
-        { label: 'Medium', value: riskCounts.medium, color: 'var(--warning)' },
-        { label: 'Low', value: riskCounts.low, color: 'var(--good)' },
-      ],
-      caseStatusBreakdown: [
-        { label: 'Open', value: statusCounts.open, color: 'var(--accent)' },
-        { label: 'Investigating', value: statusCounts.investigating, color: 'var(--warning)' },
-        { label: 'Near closure', value: nearClosure, color: 'var(--serious)' },
-        { label: 'Closed', value: statusCounts.closed, color: 'var(--muted-status)' },
-      ],
-      alertTriage: [
-        { label: 'Pending', value: Math.max(0, pendingAlerts), color: 'var(--accent)' },
-        { label: 'In a case', value: inCaseAlerts, color: 'var(--good)' },
-        { label: 'Excluded', value: excludedAlerts, color: 'var(--muted-status)' },
-      ],
-      topIPs: topSourceIPs(incidents),
-      topRules: topRules(incidents),
-      mitre: mitreBreakdown(incidents),
-      trend: buildHourlyBuckets(alerts),
-    }
-  }, [incidents, alerts])
-
-  if (!loaded) {
+  if (!loaded || !stats) {
     return (
       <div>
         <SkeletonKpiRow count={6} />
