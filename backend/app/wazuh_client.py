@@ -23,7 +23,7 @@ _MAX_PAGES = 10
 
 # One-shot notification state, same pattern as rag.py's _notify_fallback_once / scheduler.py's
 # _budget_notified: fires once when a poll genuinely can't keep up, resets on the next poll that
-# does, rather than re-notifying every 30s while the condition persists.
+# does, rather than re-notifying every 10s while the condition persists.
 _truncated_notified = False
 
 # Visibility even when the notification above hasn't fired — "fetched N alerts across M pages"

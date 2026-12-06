@@ -36,11 +36,20 @@ CORRELATION_THRESHOLD = int(os.getenv("CORRELATION_THRESHOLD", "5"))
 
 RAW_ALERT_RETENTION_DAYS = int(os.getenv("RAW_ALERT_RETENTION_DAYS", "30"))
 
-AWS_DEFAULT_REGION = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
+AWS_DEFAULT_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")
 # Bedrock is its own connection (see bedrock_session.py), independent of the S3/AWS one above —
 # a different AWS account/role, and Bedrock model availability varies by region regardless of
 # wherever the S3 inventory bucket happens to live.
-BEDROCK_REGION = os.getenv("BEDROCK_REGION", "us-east-1")
+BEDROCK_REGION = os.getenv("BEDROCK_REGION", "ap-south-1")
+# Permanent Bedrock credentials for a lab/server deployment — same role as VIRUSTOTAL_API_KEY
+# etc. below: the dashboard's Connect Bedrock form (bedrock_session.py) takes priority when
+# connected, falling back to these only once that 12h session is absent/expired. Only one of the
+# two auth modes needs filling in: IAM (access key + secret, optional session token) or the
+# bearer-token API key.
+AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "") or None
+AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "") or None
+AWS_SESSION_TOKEN = os.getenv("AWS_SESSION_TOKEN", "") or None
+AWS_BEARER_TOKEN_BEDROCK = os.getenv("AWS_BEARER_TOKEN_BEDROCK", "") or None
 # Optional: point at a self-hosted S3-compatible endpoint (MinIO, etc.) instead of real AWS.
 # Leave unset for real AWS S3 — this only matters for non-AWS or local S3-compatible setups.
 AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL", "") or None

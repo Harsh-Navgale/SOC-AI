@@ -316,7 +316,7 @@ async def refresh_asset_inventory_cache():
 
 
 def start_scheduler():
-    scheduler.add_job(poll_wazuh, "interval", seconds=30, id="poll_wazuh")
+    scheduler.add_job(poll_wazuh, "interval", seconds=10, id="poll_wazuh")
     scheduler.add_job(broadcast_updates, "interval", seconds=5, id="broadcast_updates")
     scheduler.add_job(enrich_new_cases, "interval", seconds=10, id="enrich_new_cases")
     scheduler.add_job(auto_investigate_cases, "interval", seconds=15, id="auto_investigate_cases")

@@ -84,7 +84,7 @@ export default function Overview() {
 
   useEffect(() => {
     const load = () => {
-      Promise.allSettled([getIncidents({ limit: 500 }), getAlerts({ limit: 500 })]).then(([incRes, alertRes]) => {
+      Promise.allSettled([getIncidents({ limit: 5000000 }), getAlerts({ limit: 50000000 })]).then(([incRes, alertRes]) => {
         if (incRes.status === 'fulfilled') setIncidents(incRes.value.items)
         if (alertRes.status === 'fulfilled') setAlerts(alertRes.value.items)
         if (incRes.status === 'rejected' || alertRes.status === 'rejected') {
@@ -94,10 +94,22 @@ export default function Overview() {
       })
     }
     load()
-    const interval = setInterval(load, 20000)
+    // 60s is now just a fallback in case a push is missed — alerts_changed/incidents_changed
+    // (below) already fire the instant new data lands, same pattern as AlertsTable/IncidentsList.
+    const interval = setInterval(load, 60000)
     return () => clearInterval(interval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useLiveEvents('alerts_changed', () => {
+    Promise.allSettled([getIncidents({ limit: 5000000 }), getAlerts({ limit: 50000000 })]).then(([incRes, alertRes]) => {
+      if (incRes.status === 'fulfilled') setIncidents(incRes.value.items)
+      if (alertRes.status === 'fulfilled') setAlerts(alertRes.value.items)
+    })
+  })
+  useLiveEvents('incidents_changed', () => {
+    getIncidents({ limit: 5000000 }).then((res) => setIncidents(res.items))
+  })
 
   const stats = useMemo(() => {
     const openCases = incidents.filter((i) => (i.case_status || 'open') !== 'closed').length

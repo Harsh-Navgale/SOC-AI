@@ -33,9 +33,9 @@ def ingest_docs():
 
         resp = httpx.post(
             f"{BACKEND_URL}/ingest",
-            params={"filename": path, "text": text},
+            json={"filename": path, "text": text},
             headers=headers,
-            timeout=120.0,
+            timeout=600.0,
         )
         resp.raise_for_status()
         print(f"Ingested {path} ({resp.json()['ingested_chunks']} chunks)")

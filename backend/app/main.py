@@ -60,7 +60,7 @@ from app.rag import ask_ai, embed_text, collection, investigate_incident, embed_
 from app.scheduler import start_scheduler
 from app import scheduler as scheduler_module
 from app import debug_state, alerting, notifications, ai_usage, asset_cache, pipeline_settings, case_enrichment, eval_harness
-from app.health import aggregate_health
+from app.health import aggregate_health, ai_diagnose_health
 from app import aws_session, bedrock_session, bedrock_client, wazuh_session, wazuh_client, manual_agents, threat_intel_session, threat_intel
 from app.config import (
     AWS_DEFAULT_REGION,
@@ -127,6 +127,14 @@ async def health():
 @app.get("/api/system/health")
 async def system_health(_user: dict = Depends(require_auth)):
     return await aggregate_health()
+
+
+@app.post("/api/system/health/diagnose")
+async def diagnose_system_health(admin: dict = Depends(require_admin)):
+    """Real Bedrock spend per click — admin-only and never run automatically."""
+    result = await ai_diagnose_health()
+    await audit.log_action(admin["username"], "system_health.ai_diagnose")
+    return result
 
 
 @app.websocket("/api/ws/events")
@@ -1838,8 +1846,9 @@ async def delete_conversation(conversation_id: str, _user: dict = Depends(requir
 
 
 @app.post("/api/ingest")
-async def ingest(filename: str, text: str, _user: dict = Depends(require_auth)):
+async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
     """Used by the console to push org-specific documents into the vector DB."""
+    filename, text = payload.filename, payload.text
     chunks = [text[i:i + 800] for i in range(0, len(text), 800)]
     for idx, chunk in enumerate(chunks):
         embedding = await embed_text(chunk)

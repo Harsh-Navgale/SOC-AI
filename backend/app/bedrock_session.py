@@ -19,7 +19,9 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-SESSION_TTL_SECONDS = 12 * 60 * 60  # 12 hours
+from app.config import AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_BEARER_TOKEN_BEDROCK
+
+SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 # Mirrors bedrock_client.py's _BEARER_TOKEN_ENV_VAR — duplicated as a literal rather than
 # imported to avoid a bedrock_client <-> bedrock_session import cycle (bedrock_client already
@@ -83,9 +85,17 @@ def get_credentials() -> Optional[dict]:
 
 def status() -> dict:
     if not _is_valid():
+        # No dashboard session — fall back to reporting whichever .env credentials would
+        # actually be used by bedrock_client.py's _apply_credentials(), so the UI doesn't show
+        # "not connected" while requests are in fact being served from .env.
+        if AWS_BEARER_TOKEN_BEDROCK:
+            return {"configured": True, "expires_at": None, "auth_mode": "api_key", "source": "env"}
+        if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+            return {"configured": True, "expires_at": None, "auth_mode": "iam", "source": "env"}
         return {"configured": False, "expires_at": None, "auth_mode": None}
     return {
         "configured": True,
         "expires_at": datetime.fromtimestamp(_session["expires_at"], tz=timezone.utc).isoformat(),
         "auth_mode": _session["auth_mode"],
+        "source": "dashboard",
     }

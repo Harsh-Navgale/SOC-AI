@@ -1,10 +1,12 @@
 import asyncio
+import json
 import logging
 import time
 from datetime import datetime, timezone
 
 import httpx
 
+from app import alerting, aws_session, bedrock_session, threat_intel_session
 from app.config import (
     WAZUH_INDEXER_HOST,
     WAZUH_INDEXER_USER,
@@ -281,4 +283,32 @@ async def aggregate_health() -> dict:
     output = {}
     for key, result in zip(keys, results):
         output[key] = {"status": "error", "error": str(result)} if isinstance(result, Exception) else result
+
+    # Pure in-memory reads (session caches + the alerting module's own state) — no I/O, so no
+    # reason to route these through the gather() above.
+    output["bedrock"] = bedrock_session.status()
+    output["threat_intel"] = threat_intel_session.status()
+    output["s3_inventory"] = aws_session.status()
+    output["scheduler_jobs"] = {"active_alerts": alerting.active_alerts()}
     return output
+
+
+async def ai_diagnose_health() -> dict:
+    """On-demand AI read of the current health snapshot for the System Health page's 'Diagnose
+    with AI' button — admin-triggered only (real Bedrock spend per click), never run on a
+    schedule. Reaches into rag._generate directly rather than ask_ai()/investigate_incident(),
+    same as exclusion_rules.py already does, since this needs a one-off prompt with no RAG
+    retrieval or conversation history."""
+    from app.rag import _generate
+
+    snapshot = await aggregate_health()
+    prompt = (
+        "You are reviewing a SOC-AI platform's current system health snapshot (JSON below). "
+        "Identify any real problems — a status that isn't ok/green/healthy, a module reporting "
+        "configured: false that shouldn't be, any entries under scheduler_jobs.active_alerts, "
+        "a Wazuh node with high disk/heap/CPU — and give concise, actionable suggestions for "
+        "each one. If everything genuinely looks healthy, say so plainly rather than inventing "
+        "a problem.\n\n" + json.dumps(snapshot, default=str, indent=2)
+    )
+    result = await _generate(prompt)
+    return {"suggestion": result["text"], "model_used": result["model_used"]}

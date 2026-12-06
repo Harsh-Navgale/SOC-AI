@@ -51,7 +51,7 @@ class BedrockNotConfigured(Exception):
 
 
 class BedrockCredentialsRequired(Exception):
-    """No Bedrock session is set (or SOC-AI's own 12h tracking already expired it)."""
+    """No Bedrock session is set (or SOC-AI's own session tracking already expired it)."""
     pass
 
 
@@ -73,7 +73,21 @@ def _apply_credentials() -> dict:
     """
     creds = bedrock_session.get_credentials()
     if creds is None:
+        # Dashboard session absent/expired — fall back to .env, same precedence as
+        # threat_intel.py's _effective_keys(): dashboard first, permanent .env credentials second.
+        if AWS_BEARER_TOKEN_BEDROCK:
+            os.environ[_BEARER_TOKEN_ENV_VAR] = AWS_BEARER_TOKEN_BEDROCK
+            return {"region_name": BEDROCK_REGION}
         os.environ.pop(_BEARER_TOKEN_ENV_VAR, None)
+        if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+            kwargs = {
+                "aws_access_key_id": AWS_ACCESS_KEY_ID,
+                "aws_secret_access_key": AWS_SECRET_ACCESS_KEY,
+                "region_name": BEDROCK_REGION,
+            }
+            if AWS_SESSION_TOKEN:
+                kwargs["aws_session_token"] = AWS_SESSION_TOKEN
+            return kwargs
         raise BedrockCredentialsRequired("Bedrock session not connected or expired")
 
     region = creds.get("region") or BEDROCK_REGION
@@ -123,7 +137,7 @@ def _handle_client_error(exc: ClientError, action: str):
     code = exc.response.get("Error", {}).get("Code", "")
     if code in _AUTH_ERROR_CODES:
         # Proven-bad credentials — clear them now so the next status check (and the frontend's
-        # "reconnect" prompt) reflects reality immediately, rather than waiting out the 12h TTL.
+        # "reconnect" prompt) reflects reality immediately, rather than waiting out the TTL.
         bedrock_session.clear_credentials()
         logger.warning("AWS rejected the stored Bedrock credentials (%s); session cleared", code)
         raise BedrockAuthenticationFailed(f"AWS rejected the credentials: {code}") from exc

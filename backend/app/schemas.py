@@ -14,6 +14,11 @@ class AskRequest(BaseModel):
     conversation_id: Optional[str] = None
 
 
+class IngestRequest(BaseModel):
+    filename: str
+    text: str
+
+
 class ContextChunk(BaseModel):
     source: str
     text: str

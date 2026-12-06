@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  getSystemHealth,
+  getSystemHealth, diagnoseSystemHealth,
   getAlertIngestionSetting, setAlertIngestionSetting,
   getCaseCorrelationSetting, setCaseCorrelationSetting,
   getCaseEnrichmentSetting, setCaseEnrichmentSetting,
@@ -64,7 +64,7 @@ function HealthCard({ title, data, children }) {
 const PIPELINE_STAGES = [
   {
     title: 'Alert Ingestion',
-    description: 'Pulls new alerts from Wazuh every 30s. Pause to stop polling — nothing already ingested is affected.',
+    description: 'Pulls new alerts from Wazuh every 10s. Pause to stop polling — nothing already ingested is affected.',
     verb: 'polling for new alerts',
     get: getAlertIngestionSetting,
     set: setAlertIngestionSetting,
@@ -140,6 +140,42 @@ function PipelineStageCard({ stage }) {
   )
 }
 
+function DiagnosePanel() {
+  const [suggestion, setSuggestion] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const { showToast } = useToast()
+
+  const run = async () => {
+    setLoading(true)
+    try {
+      const res = await diagnoseSystemHealth()
+      setSuggestion(res.suggestion)
+    } catch (e) {
+      showToast(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="health-card" style={{ gridColumn: '1 / -1' }}>
+      <div className="health-card-header">
+        <h3>Diagnose with AI</h3>
+      </div>
+      <p className="muted" style={{ margin: '0 0 12px' }}>
+        Sends the current health snapshot above to the configured AI model and asks it to point out real problems
+        and suggest fixes. Costs a normal AI call each time you run it — not run automatically.
+      </p>
+      <button type="button" className="btn-outline" onClick={run} disabled={loading}>
+        {loading ? 'Diagnosing...' : 'Diagnose with AI'}
+      </button>
+      {suggestion && (
+        <p className="muted" style={{ marginTop: 12, whiteSpace: 'pre-wrap' }}>{suggestion}</p>
+      )}
+    </div>
+  )
+}
+
 export default function SystemHealth() {
   const [health, setHealth] = useState(null)
   const { showToast } = useToast()
@@ -164,6 +200,8 @@ export default function SystemHealth() {
   return (
     <div className="health-grid content-fade-in">
       {isAdmin && PIPELINE_STAGES.map((stage) => <PipelineStageCard key={stage.title} stage={stage} />)}
+
+      {isAdmin && <DiagnosePanel />}
 
       <HealthCard title="Backend" data={health.backend}>
         <div className="stat-row">
@@ -247,6 +285,48 @@ export default function SystemHealth() {
             </div>
           </div>
         ))}
+      </HealthCard>
+
+      <HealthCard title="Bedrock" data={{ ...health.bedrock, status: health.bedrock.configured ? 'ok' : 'not_configured' }}>
+        <div className="stat-row">
+          <Stat label="Auth mode" value={health.bedrock.auth_mode} />
+          <Stat label="Source" value={health.bedrock.source} />
+          <Stat label="Expires" value={health.bedrock.expires_at} />
+        </div>
+      </HealthCard>
+
+      <HealthCard
+        title="Threat Intel"
+        data={{
+          ...health.threat_intel,
+          status: (health.threat_intel.virustotal_configured || health.threat_intel.abuseipdb_configured || health.threat_intel.abusech_configured) ? 'ok' : 'not_configured',
+        }}
+      >
+        <div className="stat-row">
+          <Stat label="VirusTotal" value={health.threat_intel.virustotal_configured ? 'configured' : 'not configured'} />
+          <Stat label="AbuseIPDB" value={health.threat_intel.abuseipdb_configured ? 'configured' : 'not configured'} />
+          <Stat label="abuse.ch" value={health.threat_intel.abusech_configured ? 'configured' : 'not configured'} />
+          <Stat label="Source" value={health.threat_intel.source} />
+        </div>
+      </HealthCard>
+
+      <HealthCard title="S3 Asset Inventory" data={{ ...health.s3_inventory, status: health.s3_inventory.configured ? 'ok' : 'not_configured' }}>
+        <div className="stat-row">
+          <Stat label="Expires" value={health.s3_inventory.expires_at} />
+        </div>
+      </HealthCard>
+
+      <HealthCard
+        title="Scheduler / Background Jobs"
+        data={{ status: health.scheduler_jobs.active_alerts.length === 0 ? 'ok' : 'error' }}
+      >
+        {health.scheduler_jobs.active_alerts.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>All background jobs running normally.</p>
+        ) : (
+          health.scheduler_jobs.active_alerts.map((a) => (
+            <p key={a.source} className="muted health-error" style={{ margin: '4px 0' }}>{a.message}</p>
+          ))
+        )}
       </HealthCard>
     </div>
   )

@@ -1,7 +1,7 @@
 """In-memory API key cache for the Threat Intel tab (VirusTotal, AbuseIPDB, and abuse.ch).
 
 Same shape and same caveats as aws_session.py / wazuh_session.py: never persisted to Mongo or
-disk, single-process-only, 12h TTL. abuse.ch now requires a free "Auth-Key" (one key shared by
+disk, single-process-only, 7-day TTL. abuse.ch now requires a free "Auth-Key" (one key shared by
 URLhaus and ThreatFox, from a free abuse.ch account) — as of this writing none of these four
 sources are actually keyless, contrary to how they used to work.
 """
@@ -9,7 +9,9 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-SESSION_TTL_SECONDS = 12 * 60 * 60  # 12 hours
+from app.config import VIRUSTOTAL_API_KEY, ABUSEIPDB_API_KEY, ABUSECH_AUTH_KEY
+
+SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 _session: dict = {
     "virustotal_api_key": None,
@@ -48,10 +50,20 @@ def get_credentials() -> Optional[dict]:
 
 def status() -> dict:
     if not _is_valid():
-        return {"virustotal_configured": False, "abuseipdb_configured": False, "abusech_configured": False, "expires_at": None}
+        # No dashboard session — fall back to reporting whichever .env keys _effective_keys()
+        # in threat_intel.py would actually use, so the UI doesn't show "not configured" while
+        # lookups are in fact being served from .env.
+        return {
+            "virustotal_configured": bool(VIRUSTOTAL_API_KEY),
+            "abuseipdb_configured": bool(ABUSEIPDB_API_KEY),
+            "abusech_configured": bool(ABUSECH_AUTH_KEY),
+            "expires_at": None,
+            "source": "env",
+        }
     return {
         "virustotal_configured": bool(_session["virustotal_api_key"]),
         "abuseipdb_configured": bool(_session["abuseipdb_api_key"]),
         "abusech_configured": bool(_session["abusech_auth_key"]),
         "expires_at": datetime.fromtimestamp(_session["expires_at"], tz=timezone.utc).isoformat(),
+        "source": "dashboard",
     }
