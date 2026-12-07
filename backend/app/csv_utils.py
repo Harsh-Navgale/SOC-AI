@@ -38,7 +38,11 @@ def find_field(row: dict, candidates: list[str]) -> str | None:
 
 
 def parse_csv_rows(text: str) -> list[dict]:
-    reader = csv.reader(io.StringIO(text))
+    # newline='' is required here, not optional — without it, io.StringIO's own newline
+    # translation garbles embedded \r/\n inside quoted multi-line fields before csv.reader
+    # ever sees them, which is exactly what produces "new-line character seen in unquoted
+    # field" on an otherwise-valid CSV (see the csv module's own docs on this).
+    reader = csv.reader(io.StringIO(text, newline=""))
     try:
         header = next(reader)
     except StopIteration:

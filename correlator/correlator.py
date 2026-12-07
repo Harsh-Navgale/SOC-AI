@@ -44,7 +44,11 @@ def lookup_asset(source_ip: str) -> dict | None:
     doc = asset_inventory_cache.find_one({"_id": source_ip.strip().lower()})
     if not doc:
         return None
-    return {"hostname": doc.get("hostname"), "raw": doc.get("raw", {})}
+    return {
+        "hostname": doc.get("hostname"),
+        "instance_name": doc.get("instance_name"),
+        "raw": doc.get("raw", {}),
+    }
 
 
 # Per-alert identifier fields that are guaranteed to differ on every single alert — tracking

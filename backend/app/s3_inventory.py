@@ -34,6 +34,8 @@ _IP_FALLBACK_FIELDS = [
     S3_INVENTORY_IP_FIELD, "ip", "ip address", "private ip address", "public ip address",
 ]
 
+_INSTANCE_NAME_FALLBACK_FIELDS = ["instance name", "instancename"]
+
 # AWS auto-generates EC2 private DNS hostnames in this exact form, embedding the private IP
 # directly: "ip-10-10-13-64.ap-south-1.compute.internal" -> "10.10.13.64" (also covers the
 # us-east-1-style "...ec2.internal" suffix, which uses the same "ip-a-b-c-d." prefix).
@@ -151,6 +153,10 @@ def _extract_hostname(record: dict) -> str | None:
     return find_field(record, [f for f in _HOSTNAME_FALLBACK_FIELDS if f])
 
 
+def _extract_instance_name(record: dict) -> str | None:
+    return find_field(record, _INSTANCE_NAME_FALLBACK_FIELDS)
+
+
 def _derive_ip_from_aws_hostname(hostname: str | None) -> str | None:
     if not hostname:
         return None
@@ -204,7 +210,12 @@ def _fetch_sync() -> list[dict]:
     # and the real column names are visible for debugging S3_INVENTORY_IP_FIELD /
     # S3_INVENTORY_HOSTNAME_FIELD via the S3 Inventory tab.
     return [
-        {"hostname": _extract_hostname(record), "ip": _extract_ip(record), "raw": record}
+        {
+            "hostname": _extract_hostname(record),
+            "instance_name": _extract_instance_name(record),
+            "ip": _extract_ip(record),
+            "raw": record,
+        }
         for record in records
     ]
 

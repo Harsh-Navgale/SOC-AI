@@ -190,7 +190,9 @@ export default function IncidentDetail({ incidentId, onClose }) {
               <span className={incident.severity === 'high' ? 'severity-high' : 'severity-low'}>{incident.severity} severity</span>
               <span>{incident.alert_count} alerts</span>
               <span>MITRE: {(incident.mitre_tactics || []).join(', ') || 'none'}</span>
-              {incident.asset?.hostname && <span>Asset: {incident.asset.hostname}</span>}
+              {(incident.asset?.instance_name || incident.asset?.hostname) && (
+                <span>Asset: {incident.asset.instance_name || incident.asset.hostname}</span>
+              )}
               {incident.org_context?.instance_name && <span title="AI-extracted from org docs, unconfirmed">Instance: {incident.org_context.instance_name}</span>}
               {incident.org_context?.client_name && <span title="AI-extracted from org docs, unconfirmed">Client: {incident.org_context.client_name}</span>}
             </div>
@@ -427,7 +429,9 @@ export default function IncidentDetail({ incidentId, onClose }) {
               <h1>{incident.rule_description}</h1>
               <p className="print-meta">
                 {incident.source_ip} &middot; {incident.severity} severity &middot; risk {incident.risk?.score}/100 ({incident.risk?.label}) &middot; case {incident.case_status || 'open'}
-                {incident.asset?.hostname && <> &middot; asset {incident.asset.hostname}</>}
+                {(incident.asset?.instance_name || incident.asset?.hostname) && (
+                  <> &middot; asset {incident.asset.instance_name || incident.asset.hostname}</>
+                )}
               </p>
               <p className="print-meta">
                 {incident.alert_count} alert{incident.alert_count === 1 ? '' : 's'} &middot; first seen {incident.first_seen_iso} &middot; last seen {incident.last_seen_iso}

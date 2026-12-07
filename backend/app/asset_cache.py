@@ -39,7 +39,11 @@ async def refresh() -> int:
         ip = record.get("ip")
         if not ip:
             continue  # nothing to key the cache on — asset_coverage's own reconcile view still shows it
-        by_ip[_normalize_ip(ip)] = {"hostname": record.get("hostname"), "raw": record.get("raw", {})}
+        by_ip[_normalize_ip(ip)] = {
+            "hostname": record.get("hostname"),
+            "instance_name": record.get("instance_name"),
+            "raw": record.get("raw", {}),
+        }
 
     docs = [{"_id": ip, **data} for ip, data in by_ip.items()]
 
@@ -61,7 +65,11 @@ async def get_for_ip(ip: str | None) -> dict | None:
     doc = await asset_inventory_cache.find_one({"_id": _normalize_ip(ip)})
     if not doc:
         return None
-    return {"hostname": doc.get("hostname"), "raw": doc.get("raw", {})}
+    return {
+        "hostname": doc.get("hostname"),
+        "instance_name": doc.get("instance_name"),
+        "raw": doc.get("raw", {}),
+    }
 
 
 async def meta() -> dict:

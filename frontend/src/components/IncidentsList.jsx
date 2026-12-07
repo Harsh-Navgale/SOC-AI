@@ -53,7 +53,7 @@ const CSV_COLUMNS = [
   { label: 'Alert Count', value: (i) => i.alert_count },
   { label: 'MITRE Tactics', value: (i) => (i.mitre_tactics || []).join('; ') },
   { label: 'Rule', value: (i) => i.rule_description || '' },
-  { label: 'Asset', value: (i) => i.asset?.hostname || '' },
+  { label: 'Asset', value: (i) => i.asset?.instance_name || i.asset?.hostname || '' },
   { label: 'Client', value: (i) => i.org_context?.client_name || '' },
   { label: 'Instance', value: (i) => i.org_context?.instance_name || '' },
   { label: 'Last Seen', value: (i) => i.last_seen_iso },
@@ -347,7 +347,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
                     </button>
                   )}
                 </td>
-                <td>{inc.asset?.hostname || <span className="muted">&mdash;</span>}</td>
+                <td>{inc.asset?.instance_name || inc.asset?.hostname || <span className="muted">&mdash;</span>}</td>
                 <td title={inc.org_context?.client_name || inc.org_context?.instance_name ? 'AI-extracted from org docs, unconfirmed' : undefined}>
                   {inc.org_context?.client_name || inc.org_context?.instance_name ? (
                     <>
