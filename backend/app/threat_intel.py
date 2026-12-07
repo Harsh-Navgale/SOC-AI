@@ -116,6 +116,12 @@ async def lookup_abuseipdb(indicator: str, itype: str) -> dict:
         return {
             "status": "ok",
             "data": {
+                # AbuseIPDB's /check endpoint always returns score data for any valid IP (never
+                # a 404-style "not found" like VirusTotal) — found=True here just means "the
+                # lookup succeeded", matching the other three sources' use of this key, which the
+                # frontend's generic `if (!d.found)` gate (and risk_score.py's threat-intel
+                # points) depend on to show the real score instead of "No records found".
+                "found": True,
                 "abuse_confidence_score": data.get("abuseConfidenceScore"),
                 "total_reports": data.get("totalReports"),
                 "country_code": data.get("countryCode"),
