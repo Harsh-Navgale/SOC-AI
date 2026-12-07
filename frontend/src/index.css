@@ -622,7 +622,7 @@ button.ask:disabled { opacity: 0.6; cursor: default; }
 .trend-tooltip .trend-tooltip-label { color: var(--text-muted); font-size: 10.5px; }
 
 /* ---- Health cards ---- */
-.health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; align-items: start; }
 .health-card {
   background: var(--glass-bg);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
