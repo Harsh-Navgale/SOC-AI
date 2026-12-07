@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   getThreatIntelStatus, setThreatIntelCredentials, clearThreatIntelCredentials, lookupThreatIntel,
-  getThreatIntelWhitelist, addThreatIntelWhitelist, deleteThreatIntelWhitelist,
+  getThreatIntelWhitelist, addThreatIntelWhitelist, deleteThreatIntelWhitelist, uploadThreatIntelWhitelist,
 } from '../api.js'
 import { useAuth } from '../AuthContext.jsx'
 import { useToast } from '../ToastContext.jsx'
@@ -123,13 +123,23 @@ function ThreatIntelWhitelist({ isAdmin }) {
     }
   }
 
-  const handleFile = (e) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => setText((prev) => (prev ? `${prev}\n${reader.result}` : reader.result))
-    reader.readAsText(file)
-    e.target.value = ''
+  const handleFiles = async (e) => {
+    const files = Array.from(e.target.files || [])
+    if (!files.length || saving) return
+    setSaving(true)
+    try {
+      const result = await uploadThreatIntelWhitelist(files)
+      const parts = [`Added ${result.added.length} entr${result.added.length === 1 ? 'y' : 'ies'}`]
+      if (result.skipped) parts.push(`skipped ${result.skipped} unrecognized line(s)`)
+      if (result.errors?.length) parts.push(`${result.errors.length} file(s) failed to parse`)
+      showToast(`${parts.join(', ')}.`, result.errors?.length ? 'error' : 'success')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setSaving(false)
+      e.target.value = ''
+    }
   }
 
   const handleDelete = async (id) => {
@@ -162,7 +172,10 @@ function ThreatIntelWhitelist({ isAdmin }) {
                 rows={4}
                 style={{ flex: '1 1 100%', fontFamily: 'monospace' }}
               />
-              <input type="file" accept=".csv,.txt" onChange={handleFile} />
+              <div style={{ flex: '1 1 100%', display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input type="file" accept=".csv,.xlsx,.txt" multiple onChange={handleFiles} disabled={saving} />
+                <span className="muted" style={{ fontSize: 12 }}>Select multiple CSVs, or one XLSX &mdash; first column only.</span>
+              </div>
               <button type="submit" className="ask" disabled={saving || !text.trim()}>{saving ? 'Adding...' : 'Add'}</button>
             </form>
           )}

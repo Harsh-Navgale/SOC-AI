@@ -3,9 +3,12 @@ or VPN exit node an analyst has separately vetted) that should be skipped by thr
 lookup_all(), same rationale as its private-IP skip but for public ranges an admin has decided
 are safe, not just RFC1918.
 """
+import io
 import ipaddress
 import uuid
 from datetime import datetime, timezone
+
+import openpyxl
 
 from app.db import db
 
@@ -23,6 +26,23 @@ def _parse_line(line: str) -> str | None:
     except ValueError:
         return None
     return token
+
+
+def parse_file_values(filename: str, raw: bytes) -> list[str]:
+    """Returns raw line/cell values for add_entries() to parse — same per-line tolerance
+    (first comma/whitespace token, skip what doesn't look like an IP/subnet) applies
+    downstream regardless of whether the source was a CSV or an XLSX."""
+    if filename.lower().endswith(".xlsx"):
+        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        values = []
+        for row in wb.active.iter_rows(values_only=True):
+            if row and row[0] is not None:
+                values.append(str(row[0]))
+        return values
+    # .csv/.txt: utf-8-sig strips a BOM some CSV exporters (Excel, PowerShell) prepend, which
+    # otherwise glues onto the first line and breaks parsing it as an IP (same handling as
+    # s3_inventory.py's _parse_body).
+    return raw.decode("utf-8-sig", errors="replace").splitlines()
 
 
 async def add_entries(lines: list[str], created_by: str) -> dict:

@@ -387,6 +387,11 @@ export const addThreatIntelWhitelist = (text) =>
   request('/threat-intel/whitelist', { method: 'POST', body: JSON.stringify({ text }) })
 export const deleteThreatIntelWhitelist = (entryId) =>
   request(`/threat-intel/whitelist/${entryId}`, { method: 'DELETE' })
+export const uploadThreatIntelWhitelist = (files) => {
+  const formData = new FormData()
+  for (const file of files) formData.append('files', file)
+  return requestMultipart('/threat-intel/whitelist/upload', formData)
+}
 
 export const getKnowledgeDocs = () => request('/knowledge')
 export const deleteKnowledgeDoc = (filename) => request(`/knowledge/${encodeURIComponent(filename)}`, { method: 'DELETE' })

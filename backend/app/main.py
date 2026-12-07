@@ -387,6 +387,25 @@ async def add_threat_intel_whitelist(payload: WhitelistAddRequest, admin: dict =
     return result
 
 
+@app.post("/api/threat-intel/whitelist/upload")
+async def upload_threat_intel_whitelist(files: list[UploadFile] = File(...), admin: dict = Depends(require_admin)):
+    all_values = []
+    errors = []
+    for f in files:
+        raw = await f.read()
+        try:
+            all_values.extend(ti_whitelist.parse_file_values(f.filename or "", raw))
+        except Exception as exc:
+            errors.append({"filename": f.filename, "error": str(exc)})
+    result = await ti_whitelist.add_entries(all_values, admin["username"])
+    result["errors"] = errors
+    await audit.log_action(
+        admin["username"], "threat_intel.whitelist.upload",
+        details={"files": len(files), "added": len(result["added"]), "skipped": result["skipped"], "errors": len(errors)},
+    )
+    return result
+
+
 @app.get("/api/threat-intel/whitelist")
 async def list_threat_intel_whitelist(_user: dict = Depends(require_auth)):
     cursor = ti_whitelist.whitelist.find().sort("created_at", -1)
