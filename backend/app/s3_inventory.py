@@ -71,6 +71,20 @@ class S3CredentialsRequired(Exception):
     pass
 
 
+class S3UnsupportedFileType(Exception):
+    """The fetched S3 object is binary (e.g. a .xlsx/.zip), not the text format
+    S3_INVENTORY_FORMAT expects — decoding it as text and feeding it to a CSV/JSON parser
+    doesn't raise reliably, it just silently produces hundreds of garbage "records" with no
+    real hostname/IP in any of them."""
+    pass
+
+
+# ZIP local-file-header signature — covers .xlsx/.docx/.pptx (all OOXML-over-ZIP) and plain
+# .zip alike. Cheap, reliable way to catch "this isn't text at all" before it ever reaches a
+# text decoder, rather than hoping the parser downstream happens to choke on it.
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
 class S3AuthenticationFailed(Exception):
     """AWS itself rejected the credentials (expired/invalid) — distinct from
     S3CredentialsRequired so the caller knows to prompt for fresh ones, not just "connect"."""
@@ -200,6 +214,13 @@ def _fetch_sync() -> list[dict]:
     except BotoCoreError as exc:
         logger.warning("S3 inventory fetch failed: %s", exc)
         raise
+
+    if raw.startswith(_ZIP_MAGIC):
+        raise S3UnsupportedFileType(
+            f"s3://{S3_INVENTORY_BUCKET}/{key} is a binary ZIP-based file (e.g. .xlsx), not "
+            f"{S3_INVENTORY_FORMAT!r} — check S3_INVENTORY_KEY/S3_INVENTORY_PREFIX and "
+            f"S3_INVENTORY_FORMAT against what's actually in the bucket"
+        )
 
     records = _parse_body(raw, S3_INVENTORY_FORMAT)
 
