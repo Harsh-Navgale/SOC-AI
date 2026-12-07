@@ -7,9 +7,9 @@ import { useLiveEvents } from '../../LiveConnectionContext.jsx'
 
 const NAV_ITEMS = [
   { key: 'overview', label: 'Overview', icon: IconOverview },
-  { key: 'cases', label: 'Correlated Alerts', icon: IconCases },
   { key: 'incidents', label: 'Incidents', icon: IconIncidents },
   { key: 'queue', label: 'AI Queue', icon: IconQueue },
+  { key: 'cases', label: 'Correlated Alerts', icon: IconCases },
   { key: 'alerts', label: 'Raw Alerts', icon: IconAlerts },
   { key: 'assets', label: 'Asset Coverage', icon: IconAssets },
   { key: 's3', label: 'S3 Inventory', icon: IconBucket },
