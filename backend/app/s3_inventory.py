@@ -198,6 +198,7 @@ def _fetch_sync() -> list[dict]:
     s3 = _client()
     try:
         key = S3_INVENTORY_KEY or _pick_latest_key(s3, S3_INVENTORY_BUCKET, S3_INVENTORY_PREFIX)
+        logger.info("Fetching S3 inventory object: s3://%s/%s", S3_INVENTORY_BUCKET, key)
         obj = s3.get_object(Bucket=S3_INVENTORY_BUCKET, Key=key)
         raw = obj["Body"].read()
     except ClientError as exc:
