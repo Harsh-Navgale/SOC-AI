@@ -9,6 +9,7 @@ import {
   getCheapAiModelSetting, setCheapAiModelSetting,
   getMonthlyBudgetCapSetting, setMonthlyBudgetCapSetting, getDebugDiagnostics,
   listConversations, getConversation, renameConversation, deleteConversation,
+  getKnowledgeDocs, deleteKnowledgeDoc,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
@@ -462,6 +463,60 @@ function BedrockSettingsCard({ models }) {
   )
 }
 
+function KnowledgeBaseCard() {
+  const [open, setOpen] = useState(false)
+  const [docs, setDocs] = useState(null)
+  const { showToast } = useToast()
+
+  const load = () => getKnowledgeDocs().then((r) => setDocs(r.documents)).catch(() => {})
+
+  useEffect(() => {
+    if (open) load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const handleDelete = async (filename) => {
+    try {
+      await deleteKnowledgeDoc(filename)
+      showToast(`Removed ${filename} from the knowledge base.`, 'success')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button className="btn-outline" onClick={() => setOpen(true)} style={{ marginBottom: 16 }}>
+        Knowledge base documents
+      </button>
+    )
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 560, marginBottom: 20 }}>
+      <h3 style={{ margin: '0 0 10px' }}>Knowledge base documents</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Org docs ingested via <code>console/ingest_docs.py</code> for Ask AI's retrieval. Removing
+        one deletes all of its chunks from the vector DB.
+      </p>
+      {docs === null && <p className="muted">Loading...</p>}
+      {docs?.length === 0 && <p className="muted">No documents ingested yet.</p>}
+      {docs?.length > 0 && (
+        <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 260, overflowY: 'auto' }}>
+          {docs.map((doc) => (
+            <li key={doc.filename} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
+              <span>{doc.filename} <span className="muted">({doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'})</span></span>
+              <button type="button" className="danger-link" onClick={() => handleDelete(doc.filename)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button className="btn-outline" onClick={() => setOpen(false)} style={{ marginTop: 12 }}>Hide</button>
+    </div>
+  )
+}
+
 function storedMessageToLocal(m) {
   if (m.role === 'user') return { role: 'user', content: m.content, author: m.author }
   return {
@@ -709,6 +764,7 @@ export default function AIChat() {
         {isAdmin && (
           <div style={{ padding: '0 16px' }}>
             <BedrockSettingsCard models={models} />
+            <KnowledgeBaseCard />
           </div>
         )}
 

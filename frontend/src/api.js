@@ -388,6 +388,9 @@ export const addThreatIntelWhitelist = (text) =>
 export const deleteThreatIntelWhitelist = (entryId) =>
   request(`/threat-intel/whitelist/${entryId}`, { method: 'DELETE' })
 
+export const getKnowledgeDocs = () => request('/knowledge')
+export const deleteKnowledgeDoc = (filename) => request(`/knowledge/${encodeURIComponent(filename)}`, { method: 'DELETE' })
+
 export const listUsers = () => request('/users')
 export const createUser = (username, password, role) =>
   request('/users', { method: 'POST', body: JSON.stringify({ username, password, role }) })
