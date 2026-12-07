@@ -65,6 +65,7 @@ def mock_db(monkeypatch):
     monkeypatch.setattr("app.debug_state.system_settings", db["system_settings"])
     monkeypatch.setattr("app.eval_harness.incidents", db["incidents"])
     monkeypatch.setattr("app.eval_harness.eval_reports", db["eval_reports"])
+    monkeypatch.setattr("app.ti_whitelist.whitelist", db["threat_intel_whitelist"])
 
     asyncio.run(db["users"].insert_one({
         "_id": "admin",

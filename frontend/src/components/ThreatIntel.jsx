@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import { getThreatIntelStatus, setThreatIntelCredentials, clearThreatIntelCredentials, lookupThreatIntel } from '../api.js'
+import {
+  getThreatIntelStatus, setThreatIntelCredentials, clearThreatIntelCredentials, lookupThreatIntel,
+  getThreatIntelWhitelist, addThreatIntelWhitelist, deleteThreatIntelWhitelist,
+} from '../api.js'
 import { useAuth } from '../AuthContext.jsx'
 import { useToast } from '../ToastContext.jsx'
 import { SkeletonCard } from './Skeleton.jsx'
@@ -91,6 +94,94 @@ function ThreatIntelKeysForm({ status, onChanged }) {
   )
 }
 
+function ThreatIntelWhitelist({ isAdmin }) {
+  const [entries, setEntries] = useState(null)
+  const [text, setText] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [open, setOpen] = useState(false)
+  const { showToast } = useToast()
+
+  const load = () => getThreatIntelWhitelist().then(setEntries).catch(() => {})
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const handleAdd = async (e) => {
+    e.preventDefault()
+    if (!text.trim() || saving) return
+    setSaving(true)
+    try {
+      const result = await addThreatIntelWhitelist(text)
+      showToast(`Added ${result.added.length} entr${result.added.length === 1 ? 'y' : 'ies'}${result.skipped ? `, skipped ${result.skipped} unrecognized line(s)` : ''}.`, 'success')
+      setText('')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleFile = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setText((prev) => (prev ? `${prev}\n${reader.result}` : reader.result))
+    reader.readAsText(file)
+    e.target.value = ''
+  }
+
+  const handleDelete = async (id) => {
+    try {
+      await deleteThreatIntelWhitelist(id)
+      showToast('Removed from whitelist.', 'success')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    }
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 560, marginBottom: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <h3 style={{ margin: '0 0 10px' }}>Whitelisted IPs &amp; subnets</h3>
+        <button type="button" className="btn-outline" onClick={() => setOpen((o) => !o)}>{open ? 'Hide' : 'Manage'}</button>
+      </div>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {entries?.length ? `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} — lookups for these are skipped.` : 'No entries yet — addresses here skip the threat intel lookup entirely.'}
+      </p>
+      {open && (
+        <>
+          {isAdmin && (
+            <form onSubmit={handleAdd} className="user-form" style={{ flexWrap: 'wrap' }}>
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={'One IP or CIDR subnet per line, e.g.\n203.0.113.4\n198.51.100.0/24'}
+                rows={4}
+                style={{ flex: '1 1 100%', fontFamily: 'monospace' }}
+              />
+              <input type="file" accept=".csv,.txt" onChange={handleFile} />
+              <button type="submit" className="ask" disabled={saving || !text.trim()}>{saving ? 'Adding...' : 'Add'}</button>
+            </form>
+          )}
+          {entries?.length > 0 && (
+            <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', maxHeight: 220, overflowY: 'auto' }}>
+              {entries.map((entry) => (
+                <li key={entry._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
+                  <span className="mono">{entry.value}</span>
+                  {isAdmin && <button type="button" className="danger-link" onClick={() => handleDelete(entry._id)}>Remove</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function ThreatIntel() {
   const { isAdmin } = useAuth()
   const [status, setStatus] = useState(null)
@@ -141,6 +232,7 @@ export default function ThreatIntel() {
       )}
 
       {isAdmin && <ThreatIntelKeysForm status={status} onChanged={loadStatus} />}
+      <ThreatIntelWhitelist isAdmin={isAdmin} />
 
       <form onSubmit={handleLookup} className="toolbar-actions" style={{ marginBottom: 20 }}>
         <input
@@ -175,10 +267,11 @@ export default function ThreatIntel() {
             Showing results for <span className="mono">{result.indicator}</span>
             {' '}&middot; detected as <strong>{result.indicator_type}</strong>
           </p>
-          {result.private_ip ? (
+          {result.private_ip || result.whitelisted ? (
             <p className="muted">
-              This is a private/internal address (RFC1918, loopback, or link-local) &mdash; it
-              will never appear in any of these feeds, so the lookup was skipped.
+              {result.private_ip
+                ? 'This is a private/internal address (RFC1918, loopback, or link-local) — it will never appear in any of these feeds, so the lookup was skipped.'
+                : 'This address is on the threat intel whitelist (see below) — the lookup was skipped.'}
             </p>
           ) : (
             <div className="chart-grid">

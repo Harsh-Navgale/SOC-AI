@@ -35,6 +35,7 @@ from app.schemas import (
     AskRequest,
     AskResponse,
     IngestRequest,
+    WhitelistAddRequest,
     ConversationSummary,
     ConversationDetail,
     RenameConversationRequest,
@@ -62,7 +63,7 @@ from app.scheduler import start_scheduler
 from app import scheduler as scheduler_module
 from app import debug_state, alerting, notifications, ai_usage, asset_cache, pipeline_settings, case_enrichment, eval_harness
 from app.health import aggregate_health, ai_diagnose_health
-from app import aws_session, bedrock_session, bedrock_client, wazuh_session, wazuh_client, manual_agents, threat_intel_session, threat_intel
+from app import aws_session, bedrock_session, bedrock_client, wazuh_session, wazuh_client, manual_agents, threat_intel_session, threat_intel, ti_whitelist
 from app.config import (
     AWS_DEFAULT_REGION,
     BEDROCK_REGION,
@@ -377,6 +378,28 @@ async def threat_intel_lookup(indicator: str, _user: dict = Depends(require_auth
     if not indicator or not indicator.strip():
         raise HTTPException(status_code=422, detail="indicator is required")
     return await threat_intel.lookup_all(indicator.strip())
+
+
+@app.post("/api/threat-intel/whitelist")
+async def add_threat_intel_whitelist(payload: WhitelistAddRequest, admin: dict = Depends(require_admin)):
+    result = await ti_whitelist.add_entries(payload.text.splitlines(), admin["username"])
+    await audit.log_action(admin["username"], "threat_intel.whitelist.add", details={"added": len(result["added"]), "skipped": result["skipped"]})
+    return result
+
+
+@app.get("/api/threat-intel/whitelist")
+async def list_threat_intel_whitelist(_user: dict = Depends(require_auth)):
+    cursor = ti_whitelist.whitelist.find().sort("created_at", -1)
+    return [doc async for doc in cursor]
+
+
+@app.delete("/api/threat-intel/whitelist/{entry_id}")
+async def delete_threat_intel_whitelist(entry_id: str, admin: dict = Depends(require_admin)):
+    result = await ti_whitelist.whitelist.delete_one({"_id": entry_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Whitelist entry not found")
+    await audit.log_action(admin["username"], "threat_intel.whitelist.delete", target=entry_id)
+    return {"deleted": True}
 
 
 @app.get("/api/assets/wazuh-agents")

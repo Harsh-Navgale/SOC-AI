@@ -19,6 +19,10 @@ class IngestRequest(BaseModel):
     text: str
 
 
+class WhitelistAddRequest(BaseModel):
+    text: str
+
+
 class ContextChunk(BaseModel):
     source: str
     text: str
@@ -148,6 +152,12 @@ class BudgetCapRequest(BaseModel):
     # None clears the cap (no limit) — same "falsy means unset" convention as the AI model
     # settings above, just a float instead of a string.
     amount: float | None = None
+
+
+class AutoInvestigateConcurrencyRequest(BaseModel):
+    # Upper-bounded so a fat-fingered value can't fire off an unreasonable burst of
+    # simultaneous Bedrock calls — see scheduler.py's auto_investigate_cases.
+    concurrency: int = Field(ge=1, le=10)
 
 
 class EvalRunRequest(BaseModel):

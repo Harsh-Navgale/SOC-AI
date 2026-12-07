@@ -8,9 +8,18 @@ from app.auth import hash_password
 
 
 @pytest.fixture(autouse=True)
-def _reset_state():
+def _reset_state(monkeypatch):
     threat_intel_session.clear_credentials()
     threat_intel._cache.clear()
+
+    # lookup_all() now checks ti_whitelist.is_whitelisted(), which hits Mongo — tests in this
+    # file exercise lookup_all() directly without the mock_db fixture, so default it to "not
+    # whitelisted" here rather than letting it try a real connection. Tests that specifically
+    # cover whitelist integration override this themselves.
+    async def _not_whitelisted(indicator):
+        return False
+    monkeypatch.setattr(threat_intel.ti_whitelist, "is_whitelisted", _not_whitelisted)
+
     yield
     threat_intel_session.clear_credentials()
     threat_intel._cache.clear()
@@ -193,6 +202,20 @@ def test_lookup_source_error_is_isolated(monkeypatch):
 
 
 # ---- lookup_all orchestration ----
+
+def test_lookup_all_skips_private_ip():
+    result = asyncio.run(threat_intel.lookup_all("10.0.0.5"))
+    assert result == {"indicator": "10.0.0.5", "indicator_type": "ip", "private_ip": True, "sources": {}}
+
+
+def test_lookup_all_skips_whitelisted_ip(monkeypatch):
+    async def _whitelisted(indicator):
+        return True
+    monkeypatch.setattr(threat_intel.ti_whitelist, "is_whitelisted", _whitelisted)
+
+    result = asyncio.run(threat_intel.lookup_all("1.1.1.1"))
+    assert result == {"indicator": "1.1.1.1", "indicator_type": "ip", "whitelisted": True, "sources": {}}
+
 
 def test_lookup_all_isolates_one_failing_source(monkeypatch):
     """VirusTotal/AbuseIPDB unconfigured, URLhaus errors, ThreatFox succeeds — the whole

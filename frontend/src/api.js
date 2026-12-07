@@ -382,6 +382,12 @@ export const setThreatIntelCredentials = (virustotalApiKey, abuseipdbApiKey, abu
 export const clearThreatIntelCredentials = () => request('/integrations/threat-intel/credentials', { method: 'DELETE' })
 export const lookupThreatIntel = (indicator) => request(`/threat-intel/lookup?indicator=${encodeURIComponent(indicator)}`)
 
+export const getThreatIntelWhitelist = () => request('/threat-intel/whitelist')
+export const addThreatIntelWhitelist = (text) =>
+  request('/threat-intel/whitelist', { method: 'POST', body: JSON.stringify({ text }) })
+export const deleteThreatIntelWhitelist = (entryId) =>
+  request(`/threat-intel/whitelist/${entryId}`, { method: 'DELETE' })
+
 export const listUsers = () => request('/users')
 export const createUser = (username, password, role) =>
   request('/users', { method: 'POST', body: JSON.stringify({ username, password, role }) })

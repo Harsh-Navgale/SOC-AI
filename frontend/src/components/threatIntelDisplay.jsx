@@ -120,6 +120,7 @@ export function ThreatIntelCompact({ result, loading, indicator }) {
   if (loading) return <p className="muted">Checking VirusTotal, AbuseIPDB, URLhaus, and ThreatFox for {indicator}...</p>
   if (!result) return null
   if (result.private_ip) return <p className="muted">{indicator} is a private/internal address — threat intel doesn't apply.</p>
+  if (result.whitelisted) return <p className="muted">{indicator} is on the threat intel whitelist — lookup skipped.</p>
 
   const pills = SOURCES
     .map(({ key, label }) => ({ key, label, verdict: sourceVerdict(key, result.sources?.[key]) }))

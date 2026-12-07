@@ -15,7 +15,7 @@ import time
 
 import httpx
 
-from app import threat_intel_session
+from app import threat_intel_session, ti_whitelist
 from app.config import VIRUSTOTAL_API_KEY, ABUSEIPDB_API_KEY, ABUSECH_AUTH_KEY
 
 logger = logging.getLogger("soc.threat_intel")
@@ -275,6 +275,14 @@ async def lookup_all(indicator: str) -> dict:
         # burns VirusTotal's 4-req/min free tier (and the other three) on every internal-only
         # incident, which is most of them in a Wazuh-agent-monitored internal network.
         payload = {"indicator": indicator, "indicator_type": itype, "private_ip": True, "sources": {}}
+        _cache[cache_key] = {"result": payload, "cached_at": time.time()}
+        return payload
+
+    if itype == "ip" and await ti_whitelist.is_whitelisted(indicator):
+        # An admin-vetted known-safe range (e.g. a monitoring vendor) — skip the real APIs the
+        # same way a private IP is skipped, just for a reason an admin decided rather than one
+        # derivable from the address itself.
+        payload = {"indicator": indicator, "indicator_type": itype, "whitelisted": True, "sources": {}}
         _cache[cache_key] = {"result": payload, "cached_at": time.time()}
         return payload
 
