@@ -2015,3 +2015,30 @@ async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
             metadatas=[{"source": filename}],
         )
     return {"ingested_chunks": len(chunks)}
+
+
+@app.get("/api/knowledge")
+async def list_knowledge_docs(_user: dict = Depends(require_auth)):
+    """Lists org docs ingested via /api/ingest, one entry per filename with its chunk count.
+    Excludes resolved-case precedent embeddings (embed_case_resolution) — those share this same
+    ChromaDB collection but aren't "documents" anyone uploaded, so they don't belong in a doc
+    management view."""
+    got = collection.get(include=["metadatas"])
+    counts: dict[str, int] = {}
+    for metadata in got["metadatas"]:
+        if metadata.get("type") == "resolved_case":
+            continue
+        source = metadata.get("source")
+        if source:
+            counts[source] = counts.get(source, 0) + 1
+    return {"documents": [{"filename": k, "chunk_count": v} for k, v in sorted(counts.items())]}
+
+
+@app.delete("/api/knowledge/{filename}")
+async def delete_knowledge_doc(filename: str, admin: dict = Depends(require_admin)):
+    existing = collection.get(where={"source": filename}, include=[])
+    if not existing["ids"]:
+        raise HTTPException(status_code=404, detail=f"No ingested chunks found for {filename!r}")
+    collection.delete(where={"source": filename})
+    await audit.log_action(admin["username"], "knowledge.delete", details={"filename": filename, "chunks_deleted": len(existing["ids"])})
+    return {"deleted_chunks": len(existing["ids"])}
