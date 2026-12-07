@@ -175,19 +175,26 @@ export default function ThreatIntel() {
             Showing results for <span className="mono">{result.indicator}</span>
             {' '}&middot; detected as <strong>{result.indicator_type}</strong>
           </p>
-          <div className="chart-grid">
-            {SOURCES.map(({ key, label }) => (
-              <div className="chart-card" key={key}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <h3>{label}</h3>
-                  <a href={externalLink(key, result.indicator, result.indicator_type)} target="_blank" rel="noreferrer" className="context-toggle">
-                    View &rarr;
-                  </a>
+          {result.private_ip ? (
+            <p className="muted">
+              This is a private/internal address (RFC1918, loopback, or link-local) &mdash; it
+              will never appear in any of these feeds, so the lookup was skipped.
+            </p>
+          ) : (
+            <div className="chart-grid">
+              {SOURCES.map(({ key, label }) => (
+                <div className="chart-card" key={key}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                    <h3>{label}</h3>
+                    <a href={externalLink(key, result.indicator, result.indicator_type)} target="_blank" rel="noreferrer" className="context-toggle">
+                      View &rarr;
+                    </a>
+                  </div>
+                  <SourceBody sourceKey={key} result={result.sources?.[key]} />
                 </div>
-                <SourceBody sourceKey={key} result={result.sources?.[key]} />
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

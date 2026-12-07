@@ -8,6 +8,7 @@ or lacking a key never prevents the others from showing.
 """
 import asyncio
 import base64
+import ipaddress
 import logging
 import re
 import time
@@ -224,6 +225,17 @@ def _normalize_indicator(value: str) -> str:
     return value.strip().lower()
 
 
+def _is_private_ip(itype: str, value: str) -> bool:
+    """RFC1918/loopback/link-local/etc. — ipaddress.is_private covers all of these, not just
+    the 10.x/172.16-31.x/192.168.x ranges a hand-rolled prefix check would miss or over-match."""
+    if itype != "ip":
+        return False
+    try:
+        return ipaddress.ip_address(value).is_private
+    except ValueError:
+        return False
+
+
 def resolve_target_ip(incident: dict) -> str | None:
     """Threat intel should check the actual external/remote address behind an alert, not the
     Wazuh agent's own IP that `source_ip` always is now (correlator.py's extract_source_ip
@@ -257,6 +269,15 @@ async def lookup_all(indicator: str) -> dict:
         return cached["result"]
 
     itype = detect_indicator_type(indicator)
+
+    if _is_private_ip(itype, indicator):
+        # Private/internal addresses never appear in any of these feeds — querying them anyway
+        # burns VirusTotal's 4-req/min free tier (and the other three) on every internal-only
+        # incident, which is most of them in a Wazuh-agent-monitored internal network.
+        payload = {"indicator": indicator, "indicator_type": itype, "private_ip": True, "sources": {}}
+        _cache[cache_key] = {"result": payload, "cached_at": time.time()}
+        return payload
+
     names = ["virustotal", "abuseipdb", "urlhaus", "threatfox"]
     results = await asyncio.gather(
         lookup_virustotal(indicator, itype),
