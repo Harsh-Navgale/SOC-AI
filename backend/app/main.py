@@ -1475,6 +1475,17 @@ async def promote_alert(alert_id: str, user: dict = Depends(require_auth)):
     return doc
 
 
+# Risk score itself (risk_score.compute_risk_score) can't be sorted at the DB level — it leans
+# on threat_intel's in-memory cache at read time, not a stored field, so there's nothing for
+# Mongo to sort on without computing it for every matching doc first. With this backend capped
+# at mem_limit: 256m (see CLAUDE.md), loading a whole unfiltered incidents collection into
+# memory just to sort it isn't safe. Severity and AI verdict are both real stored fields, so
+# "bring the important ones to the top" is covered by ranking those instead.
+_VERDICT_SORT_RANK = {
+    "true_positive": 3, "needs_review": 2, "benign_positive": 1, "false_positive": 0,
+}
+
+
 @app.get("/api/incidents")
 async def list_incidents(
     limit: int = 100,
@@ -1484,6 +1495,8 @@ async def list_incidents(
     search: str = "",
     reviewed: str = "",
     campaign_id: str = "",
+    sort_by: str = "last_seen",
+    sort_dir: str = "desc",
     _user: dict = Depends(require_auth),
 ):
     query: dict = {}
@@ -1508,8 +1521,38 @@ async def list_incidents(
             {"assigned_to": pattern},
         ]
     total = await incidents.count_documents(query)
-    cursor = incidents.find(query).sort("last_seen", -1).skip(skip).limit(limit)
-    items = [doc async for doc in cursor]
+    # Whitelisted against known values rather than passed straight into a sort/aggregation
+    # stage — these are untrusted query params.
+    direction = 1 if sort_dir == "asc" else -1
+
+    if sort_by == "severity":
+        pipeline = [
+            {"$match": query},
+            {"$addFields": {"_sort_rank": {"$cond": [{"$eq": ["$severity", "high"]}, 1, 0]}}},
+            {"$sort": {"_sort_rank": direction, "last_seen": -1}},
+            {"$skip": skip},
+            {"$limit": limit},
+        ]
+        items = [doc async for doc in incidents.aggregate(pipeline)]
+    elif sort_by == "verdict":
+        pipeline = [
+            {"$match": query},
+            {"$addFields": {"_sort_rank": {"$switch": {
+                "branches": [
+                    {"case": {"$eq": ["$investigation.verdict", k]}, "then": v}
+                    for k, v in _VERDICT_SORT_RANK.items()
+                ],
+                "default": -1,
+            }}}},
+            {"$sort": {"_sort_rank": direction, "last_seen": -1}},
+            {"$skip": skip},
+            {"$limit": limit},
+        ]
+        items = [doc async for doc in incidents.aggregate(pipeline)]
+    else:
+        cursor = incidents.find(query).sort("last_seen", direction).skip(skip).limit(limit)
+        items = [doc async for doc in cursor]
+
     for doc in items:
         doc["risk"] = compute_risk_score(doc)
     return {"items": items, "total": total}

@@ -56,8 +56,22 @@ const CSV_COLUMNS = [
   { label: 'Asset', value: (i) => i.asset?.instance_name || i.asset?.hostname || '' },
   { label: 'Client', value: (i) => i.org_context?.client_name || '' },
   { label: 'Instance', value: (i) => i.org_context?.instance_name || '' },
+  { label: 'AI Verdict', value: (i) => i.investigation?.verdict || '' },
   { label: 'Last Seen', value: (i) => i.last_seen_iso },
 ]
+
+const SORT_OPTIONS = [
+  { value: 'last_seen', label: 'Time' },
+  { value: 'severity', label: 'Severity' },
+  { value: 'verdict', label: 'AI Verdict' },
+]
+
+const VERDICT_LABELS = {
+  true_positive: 'True Positive',
+  false_positive: 'False Positive',
+  benign_positive: 'Benign Positive',
+  needs_review: 'Needs Review',
+}
 
 export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }) {
   const [incidents, setIncidents] = useState(null)
@@ -69,6 +83,8 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
   const [severity, setSeverity] = useState('')
   const [caseStatus, setCaseStatus] = useState('')
   const [campaignId, setCampaignId] = useState('')
+  const [sortBy, setSortBy] = useState('last_seen')
+  const [sortDir, setSortDir] = useState('desc')
   const [selected, setSelected] = useState(new Set())
   const [savedViews, setSavedViews] = useState(loadSavedViews)
   const [exporting, setExporting] = useState(false)
@@ -81,13 +97,13 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
     return () => clearTimeout(t)
   }, [searchInput])
 
-  // Filter changes start the list over at one page; only "Load more" grows `limit`.
+  // Filter/sort changes start the list over at one page; only "Load more" grows `limit`.
   useEffect(() => {
     setLimit(PAGE_SIZE)
-  }, [severity, caseStatus, search, campaignId])
+  }, [severity, caseStatus, search, campaignId, sortBy, sortDir])
 
   const load = (currentLimit = limit) => {
-    return getIncidents({ limit: currentLimit, severity, caseStatus, search, reviewed, campaignId })
+    return getIncidents({ limit: currentLimit, severity, caseStatus, search, reviewed, campaignId, sortBy, sortDir })
       .then(({ items, total: t }) => {
         setIncidents(items)
         setTotal(t)
@@ -105,7 +121,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
     const interval = setInterval(() => load(limit), 10000)
     return () => clearInterval(interval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [severity, caseStatus, search, campaignId, limit, reviewed])
+  }, [severity, caseStatus, search, campaignId, limit, reviewed, sortBy, sortDir])
 
   useLiveEvents('incidents_changed', () => load(limit))
 
@@ -224,7 +240,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
   const handleExport = async () => {
     setExporting(true)
     try {
-      const { items } = await getIncidents({ limit: 5000, severity, caseStatus, search, reviewed, campaignId })
+      const { items } = await getIncidents({ limit: 5000, severity, caseStatus, search, reviewed, campaignId, sortBy, sortDir })
       downloadCsv(`${noun}s-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(items, CSV_COLUMNS))
     } catch (err) {
       showToast(err.message)
@@ -257,6 +273,17 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
         <select className="filter-select" value={caseStatus} onChange={(e) => setCaseStatus(e.target.value)}>
           {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
+        <select className="filter-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+          {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>Sort: {o.label}</option>)}
+        </select>
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+          title="Toggle sort direction"
+        >
+          {sortDir === 'asc' ? '↑ Ascending' : '↓ Descending'}
+        </button>
         {campaignId && (
           <span className="filter-count" title={campaignId}>Filtering by campaign</span>
         )}
@@ -305,6 +332,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
               <th>Asset</th>
               <th>Client / Instance</th>
               <th>Threat</th>
+              <th>AI Verdict</th>
               <th>Case Status</th>
               <th>Alerts</th>
               <th>MITRE Tactics</th>
@@ -312,7 +340,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
             </tr>
           </thead>
           <tbody>
-            {loading && <SkeletonRows rows={5} columns={12} />}
+            {loading && <SkeletonRows rows={5} columns={13} />}
             {!loading && incidents.map((inc) => (
               <tr
                 key={inc._id}
@@ -364,6 +392,15 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
                     return verdict ? <span className={`ti-pill ti-pill--${verdict.level}`}>{verdict.text}</span> : <span className="muted">&mdash;</span>
                   })()}
                 </td>
+                <td>
+                  {inc.investigation?.verdict ? (
+                    <span className={`ti-pill ${inc.investigation.verdict === 'true_positive' ? 'ti-pill--bad' : inc.investigation.verdict === 'needs_review' ? 'ti-pill--warn' : 'ti-pill--good'}`}>
+                      {VERDICT_LABELS[inc.investigation.verdict] || inc.investigation.verdict}
+                    </span>
+                  ) : (
+                    <span className="muted">&mdash;</span>
+                  )}
+                </td>
                 <td><span className={`case-status case-status-${inc.case_status || 'open'}`}>{inc.case_status || 'open'}</span></td>
                 <td>{inc.alert_count}</td>
                 <td>{(inc.mitre_tactics || []).join(', ') || <span className="muted">&mdash;</span>}</td>
@@ -372,7 +409,7 @@ export default function IncidentsList({ onSelect, reviewed = '', noun = 'case' }
             ))}
             {!loading && incidents.length === 0 && (
               <tr>
-                <td colSpan={12}>
+                <td colSpan={13}>
                   {filtersActive ? (
                     <EmptyState
                       icon={IconIncidents}

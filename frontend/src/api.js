@@ -224,13 +224,18 @@ export const completeAlertUpload = (sessionId) =>
 export const deleteAlert = (alertId) => request(`/alerts/${alertId}`, { method: 'DELETE' })
 export const deleteAlertsBulk = (ids) =>
   request('/alerts/delete-bulk', { method: 'POST', body: JSON.stringify({ ids }) })
-export const getIncidents = ({ limit = 100, skip = 0, severity = '', caseStatus = '', search = '', reviewed = '', campaignId = '' } = {}) => {
+export const getIncidents = ({
+  limit = 100, skip = 0, severity = '', caseStatus = '', search = '', reviewed = '', campaignId = '',
+  sortBy = '', sortDir = '',
+} = {}) => {
   const params = new URLSearchParams({ limit, skip })
   if (severity) params.set('severity', severity)
   if (caseStatus) params.set('case_status', caseStatus)
   if (search) params.set('search', search)
   if (reviewed) params.set('reviewed', reviewed)
   if (campaignId) params.set('campaign_id', campaignId)
+  if (sortBy) params.set('sort_by', sortBy)
+  if (sortDir) params.set('sort_dir', sortDir)
   return request(`/incidents?${params.toString()}`)
 }
 export const getInvestigationQueue = () => request('/incidents/queue')
