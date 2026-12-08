@@ -53,6 +53,7 @@ from app.schemas import (
     EnabledSettingRequest,
     DefaultAiModelRequest,
     BudgetCapRequest,
+    AutoInvestigateConcurrencyRequest,
     EvalRunRequest,
     InitUploadRequest,
     DebugModeRequest,
@@ -1904,6 +1905,21 @@ async def set_monthly_budget_cap_setting(payload: BudgetCapRequest, admin: dict 
     return {"amount": payload.amount}
 
 
+@app.get("/api/settings/auto-investigate-concurrency")
+async def get_auto_investigate_concurrency_setting(_user: dict = Depends(require_auth)):
+    return {"concurrency": await pipeline_settings.get_auto_investigate_concurrency()}
+
+
+@app.post("/api/settings/auto-investigate-concurrency")
+async def set_auto_investigate_concurrency_setting(payload: AutoInvestigateConcurrencyRequest, admin: dict = Depends(require_admin)):
+    """How many cases scheduler.py's auto_investigate_cases runs concurrently per tick. Default
+    1 is today's exact serial behavior; raising it drains the AI Queue backlog faster at the
+    cost of more simultaneous Bedrock calls (higher burst spend, more rate-limit risk)."""
+    await pipeline_settings.set_auto_investigate_concurrency(payload.concurrency)
+    await audit.log_action(admin["username"], "auto_investigate_concurrency.set", details={"concurrency": payload.concurrency})
+    return {"concurrency": payload.concurrency}
+
+
 @app.get("/api/ai/embedding-models")
 async def ai_embedding_models(_user: dict = Depends(require_auth)):
     """Unlike /api/ai/models, this isn't a per-query picker — every embed_text() call has to use
@@ -2076,7 +2092,7 @@ async def list_knowledge_docs(_user: dict = Depends(require_auth)):
     return {"documents": [{"filename": k, "chunk_count": v} for k, v in sorted(counts.items())]}
 
 
-@app.delete("/api/knowledge/{filename}")
+@app.delete("/api/knowledge/{filename:path}")
 async def delete_knowledge_doc(filename: str, admin: dict = Depends(require_admin)):
     existing = collection.get(where={"source": filename}, include=[])
     if not existing["ids"]:
