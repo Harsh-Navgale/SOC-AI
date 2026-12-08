@@ -646,7 +646,7 @@ button.ask:disabled { opacity: 0.6; cursor: default; }
 .node-card .stat-row { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
 /* Explicit column-pairing for Core Services — lets source order control which cards stack in
    the same column (auto-fit's default row-first flow can't express "X sits under Y"). */
-.health-grid--paired { grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-template-columns: repeat(4, minmax(220px, 1fr)); }
+.health-grid--paired { grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-template-columns: repeat(4, minmax(260px, 1fr)); }
 
 /* ---- Users / danger ---- */
 .danger-link { background: none; border: none; color: var(--critical); cursor: pointer; padding: 0; text-decoration: underline; font-size: 13px; }
