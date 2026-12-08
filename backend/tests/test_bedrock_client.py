@@ -56,6 +56,25 @@ def test_invoke_returns_generate_compatible_shape(monkeypatch):
     }
 
 
+def test_invoke_raises_when_bedrock_content_filters_block_the_response(monkeypatch):
+    bedrock_session.set_credentials("AKIA...", "secret", None, "us-east-1")
+
+    class FakeRuntime:
+        def converse(self, modelId, messages):
+            # Bedrock returns this as a normal 200, not an exception — the literal "blocked"
+            # text is real behavior some models (e.g. Nova) return as the completion itself.
+            return {
+                "output": {"message": {"content": [{"text": "The generated text has been blocked by our content filters."}]}},
+                "usage": {"inputTokens": 10, "outputTokens": 5},
+                "stopReason": "content_filtered",
+            }
+
+    monkeypatch.setattr(bedrock_client, "_client", lambda: FakeRuntime())
+
+    with pytest.raises(RuntimeError, match="content filter"):
+        asyncio.run(bedrock_client.invoke("hi there", "apac.amazon.nova-micro-v1:0"))
+
+
 def test_invoke_joins_multiple_content_blocks(monkeypatch):
     bedrock_session.set_credentials("AKIA...", "secret", None, "us-east-1")
 

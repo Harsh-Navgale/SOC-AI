@@ -74,6 +74,26 @@ def test_upload_knowledge_docs_converts_csv_rows_to_one_labeled_paragraph_each(c
     assert "ip: 198.51.100.9 | client: Example Ltd" in document
 
 
+def test_upload_knowledge_docs_csv_drops_placeholder_labels_for_blank_header_columns(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+
+    token = _login(client)
+    # A real-world sparse export: only the "client" header is named, the rest are blank —
+    # parse_csv_rows names those "", "_1", "_2" rather than losing the data outright.
+    csv_bytes = b",client,,\n203.0.113.4,Acme Corp,210.0.0.1,Pune Office\n"
+    resp = client.post(
+        "/api/knowledge/upload",
+        headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("sparse.csv", csv_bytes, "text/csv"))],
+    )
+
+    assert resp.status_code == 200
+    document = fake_collection.upsert.call_args.kwargs["documents"][0]
+    assert document == "203.0.113.4 | client: Acme Corp | 210.0.0.1 | Pune Office"
+
+
 def test_chunk_text_merges_short_paragraphs_without_splitting_one_mid_sentence():
     text = "First paragraph, kept whole.\n\nSecond short paragraph, also kept whole."
 

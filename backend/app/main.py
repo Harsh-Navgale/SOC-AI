@@ -2131,7 +2131,18 @@ def _csv_text_for_ingestion(raw_text: str) -> str:
     rows = parse_csv_rows(raw_text)
     lines = []
     for row in rows:
-        line = " | ".join(f"{k}: {v}" for k, v in row.items() if str(v).strip())
+        parts = []
+        for k, v in row.items():
+            if not str(v).strip():
+                continue
+            # parse_csv_rows names a blank source header "" (first occurrence) or "_N"
+            # (later ones), and a column beyond the header's width "extra_N" — none of those
+            # are real column names, just placeholders for a source file with a sparse/ragged
+            # header row. Labeling a value with one of these ("_1: foo") is pure noise; the
+            # bare value is strictly more useful to both the embedding and the reader.
+            is_placeholder = k == "" or re.fullmatch(r"_\d+", k) or re.fullmatch(r"extra_\d+", k)
+            parts.append(str(v) if is_placeholder else f"{k}: {v}")
+        line = " | ".join(parts)
         if line:
             lines.append(line)
     return "\n\n".join(lines)

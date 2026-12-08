@@ -282,6 +282,12 @@ def _invoke_sync(prompt: str, model_id: str, system_text: str = "") -> dict:
         logger.warning("Bedrock invoke failed: %s", exc)
         raise
 
+    if resp.get("stopReason") == "content_filtered":
+        # Bedrock returns this as a normal, successful response — often with the literal
+        # "blocked by our content filters" string as the completion text itself, not an
+        # exception — so without this check it reads to the caller as a real answer.
+        raise RuntimeError(f"Bedrock blocked the response from {model_id} with its content filter")
+
     text = "".join(
         block.get("text", "") for block in resp["output"]["message"]["content"]
     )
