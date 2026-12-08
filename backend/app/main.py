@@ -2057,13 +2057,41 @@ async def delete_conversation(conversation_id: str, _user: dict = Depends(requir
     return {"deleted": True}
 
 
+def _chunk_text(text: str, chunk_size: int = 800, overlap: int = 150) -> list[str]:
+    # Chunk on blank-line paragraph boundaries, merging short ones up to chunk_size, so a
+    # short paragraph is never split mid-sentence (stronger than overlap, which only
+    # mitigates that). A single paragraph longer than chunk_size (e.g. a client's full IP/CIDR
+    # whitelist with one entry per line) still gets hard-sliced with overlap, but every slice
+    # after the first is prefixed with that paragraph's own first line — its label/header — so
+    # a chunk retrieved on its own doesn't read as an unattributed dump of ranges with no
+    # indication of which org/client/office they belong to.
+    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    chunks: list[str] = []
+    current = ""
+    for para in paragraphs:
+        candidate = f"{current}\n\n{para}" if current else para
+        if len(candidate) <= chunk_size:
+            current = candidate
+            continue
+        if current:
+            chunks.append(current)
+        if len(para) <= chunk_size:
+            current = para
+        else:
+            lines = para.split("\n", 1)
+            label = lines[0] if len(lines) > 1 else None  # no label if para is one unbroken line
+            step = chunk_size - overlap
+            for i in range(0, len(para), step):
+                piece = para[i:i + chunk_size]
+                chunks.append(piece if i == 0 or label is None else f"{label}\n{piece}")
+            current = ""
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 async def _ingest_document(filename: str, text: str) -> int:
-    # 150-char overlap so content straddling a chunk boundary still appears whole in at least
-    # one chunk — plain back-to-back 800-char slices cut sentences in half at every boundary,
-    # which was silently dropping context relevant queries landed right on top of.
-    chunk_size, overlap = 800, 150
-    step = chunk_size - overlap
-    chunks = [text[i:i + chunk_size] for i in range(0, len(text), step)] if text else []
+    chunks = _chunk_text(text)
     for idx, chunk in enumerate(chunks):
         embedding = await embed_text(chunk)
         # upsert, not add: re-ingesting an edited file reuses the same chunk ids, and

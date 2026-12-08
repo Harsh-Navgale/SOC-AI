@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 
+from app.main import _chunk_text
+
 
 def _login(client, username="admin", password="test-password"):
     resp = client.post("/api/auth/login", json={"username": username, "password": password})
@@ -52,18 +54,44 @@ def test_upload_knowledge_docs_ingests_txt_and_md_and_rejects_other_extensions(c
     fake_collection.upsert.assert_called_once()
 
 
+def test_chunk_text_merges_short_paragraphs_without_splitting_one_mid_sentence():
+    text = "First paragraph, kept whole.\n\nSecond short paragraph, also kept whole."
+
+    chunks = _chunk_text(text, chunk_size=800, overlap=150)
+
+    assert chunks == [text]  # both paragraphs fit in one chunk together, neither is cut
+
+
+def test_chunk_text_carries_the_section_label_into_every_slice_of_an_oversized_list():
+    # Regression test: a client's full IP/CIDR whitelist is one long paragraph (one entry per
+    # line) under a label like "Pune Office:". The old flat 800-char slicer only kept that
+    # label in the first chunk — every later chunk of the same list was retrieved as a bare,
+    # unattributed dump of ranges, which is exactly what broke an analyst's lookup in Ask AI.
+    label = "Pune Office:"
+    entries = "\n".join(f"10.{i}.0.0/24" for i in range(200))  # long enough to force 2+ slices
+    text = f"{label}\n{entries}"
+
+    chunks = _chunk_text(text, chunk_size=800, overlap=150)
+
+    assert len(chunks) >= 2
+    assert chunks[0].startswith(label)
+    for chunk in chunks[1:]:
+        assert chunk.startswith(label)
+
+
 def test_ingest_chunks_overlap_so_boundary_text_isnt_split_across_both(client, mock_db, monkeypatch):
     fake_collection = MagicMock()
     monkeypatch.setattr("app.main.collection", fake_collection)
     monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
 
     token = _login(client)
-    # Distinct, position-identifiable characters (not all "a") so the overlap assertion below
-    # can't pass by coincidence — every index in the 900-char text is unique.
+    # One long paragraph (no blank lines), distinct position-identifiable characters so the
+    # overlap assertion below can't pass by coincidence.
     text = "".join(chr(ord("a") + (i % 26)) for i in range(900))
     resp = client.post("/api/ingest", json={"filename": "big.md", "text": text}, headers={"Authorization": f"Bearer {token}"})
 
     assert resp.status_code == 200
     assert resp.json() == {"ingested_chunks": 2}
     documents = [call.kwargs["documents"][0] for call in fake_collection.upsert.call_args_list]
-    assert documents[0][-150:] == documents[1][:150] == text[650:800]
+    assert documents[0] == text[:800]
+    assert documents[1][-150:] == text[650:800]  # the overlap region matches the first chunk's tail
