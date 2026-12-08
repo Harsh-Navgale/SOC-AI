@@ -5,6 +5,8 @@ are safe, not just RFC1918.
 """
 import io
 import ipaddress
+import logging
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -12,7 +14,11 @@ import openpyxl
 
 from app.db import db
 
+logger = logging.getLogger("soc.ti_whitelist")
+
 whitelist = db["threat_intel_whitelist"]
+
+_SEED_FILE = os.path.join(os.path.dirname(__file__), "data", "whitelist_seed.csv")
 
 
 def _parse_line(line: str) -> str | None:
@@ -66,6 +72,20 @@ async def add_entries(lines: list[str], created_by: str) -> dict:
     if docs:
         await whitelist.insert_many(docs)
     return {"added": docs, "skipped": skipped}
+
+
+async def seed_from_file() -> None:
+    """Merges backend/app/data/whitelist_seed.csv into the DB on startup — a repo-committed
+    list an admin can edit and redeploy, on top of (not instead of) UI-managed entries.
+    add_entries() already dedups against what's in the DB, so this is safe to run every
+    startup without ever re-adding or duplicating anything."""
+    if not os.path.exists(_SEED_FILE):
+        return
+    with open(_SEED_FILE, "rb") as f:
+        lines = parse_file_values(_SEED_FILE, f.read())
+    result = await add_entries(lines, created_by="seed-file")
+    if result["added"]:
+        logger.info("Loaded %d new whitelist entries from %s", len(result["added"]), _SEED_FILE)
 
 
 async def is_whitelisted(indicator: str) -> bool:

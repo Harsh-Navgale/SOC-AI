@@ -1,0 +1,3 @@
+# Threat-intel whitelist seed — one IP or CIDR subnet per line (comments and blank lines
+# are ignored). Loaded into the DB once at every backend startup; entries already present
+# are left untouched, so editing this file and redeploying only ever adds new ones.

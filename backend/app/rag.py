@@ -124,7 +124,7 @@ async def _notify_fallback_once(primary: str, fallback_model: str) -> None:
 
 
 def _retrieve_context(
-    query_embedding: list[float], n_results: int = 4, exclude_source: str | None = None
+    query_embedding: list[float], n_results: int = 6, exclude_source: str | None = None
 ) -> tuple[str, list[str], list[str], list[dict]]:
     """exclude_source drops one specific document (matched by its "source" metadata field,
     e.g. "case-<incident_id>") from the results via ChromaDB's native where filter — used by
@@ -558,7 +558,7 @@ async def investigate_incident(
     generic_blocks: list[str] = []
     try:
         query_embedding = await embed_text(query)
-        _, _, docs, metadatas = _retrieve_context(query_embedding, n_results=3, exclude_source=exclude_precedent_source)
+        _, _, docs, metadatas = _retrieve_context(query_embedding, n_results=5, exclude_source=exclude_precedent_source)
         for doc, meta in zip(docs, metadatas):
             if meta.get("type") == "resolved_case":
                 precedent_blocks.append(f"[Confirmed {meta.get('disposition', 'unknown')} precedent] {doc}")

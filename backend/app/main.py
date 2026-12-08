@@ -105,6 +105,7 @@ async def lifespan(app: FastAPI):
     await ensure_indexes()
     await case_enrichment.backfill_legacy_cases()
     await bootstrap_admin()
+    await ti_whitelist.seed_from_file()
     await debug_state.load_debug_mode()
     start_scheduler()
     yield
@@ -2056,11 +2057,13 @@ async def delete_conversation(conversation_id: str, _user: dict = Depends(requir
     return {"deleted": True}
 
 
-@app.post("/api/ingest")
-async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
-    """Used by the console to push org-specific documents into the vector DB."""
-    filename, text = payload.filename, payload.text
-    chunks = [text[i:i + 800] for i in range(0, len(text), 800)]
+async def _ingest_document(filename: str, text: str) -> int:
+    # 150-char overlap so content straddling a chunk boundary still appears whole in at least
+    # one chunk — plain back-to-back 800-char slices cut sentences in half at every boundary,
+    # which was silently dropping context relevant queries landed right on top of.
+    chunk_size, overlap = 800, 150
+    step = chunk_size - overlap
+    chunks = [text[i:i + chunk_size] for i in range(0, len(text), step)] if text else []
     for idx, chunk in enumerate(chunks):
         embedding = await embed_text(chunk)
         # upsert, not add: re-ingesting an edited file reuses the same chunk ids, and
@@ -2072,7 +2075,33 @@ async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
             documents=[chunk],
             metadatas=[{"source": filename}],
         )
-    return {"ingested_chunks": len(chunks)}
+    return len(chunks)
+
+
+@app.post("/api/ingest")
+async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
+    """Used by the console to push org-specific documents into the vector DB."""
+    ingested_chunks = await _ingest_document(payload.filename, payload.text)
+    return {"ingested_chunks": ingested_chunks}
+
+
+@app.post("/api/knowledge/upload")
+async def upload_knowledge_docs(files: list[UploadFile] = File(...), admin: dict = Depends(require_admin)):
+    """UI equivalent of console/console.py's ingest_docs() — same chunk/embed/upsert path as
+    /api/ingest, just driven by a dashboard file picker instead of an admin SSH'd into the
+    console container. Only .txt/.md are accepted; anything else is reported back per-file
+    instead of failing the whole batch."""
+    results = []
+    for f in files:
+        if not f.filename.lower().endswith((".txt", ".md")):
+            results.append({"filename": f.filename, "error": "Only .txt and .md files are supported"})
+            continue
+        raw = await f.read()
+        text = raw.decode("utf-8", errors="ignore")
+        chunk_count = await _ingest_document(f.filename, text)
+        results.append({"filename": f.filename, "ingested_chunks": chunk_count})
+    await audit.log_action(admin["username"], "knowledge.upload", details={"files": [r["filename"] for r in results]})
+    return {"results": results}
 
 
 @app.get("/api/knowledge")

@@ -9,7 +9,7 @@ import {
   getCheapAiModelSetting, setCheapAiModelSetting,
   getMonthlyBudgetCapSetting, setMonthlyBudgetCapSetting, getDebugDiagnostics,
   listConversations, getConversation, renameConversation, deleteConversation,
-  getKnowledgeDocs, deleteKnowledgeDoc,
+  getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
@@ -466,6 +466,7 @@ function BedrockSettingsCard({ models }) {
 function KnowledgeBaseCard() {
   const [open, setOpen] = useState(false)
   const [docs, setDocs] = useState(null)
+  const [uploading, setUploading] = useState(false)
   const { showToast } = useToast()
 
   const load = () => getKnowledgeDocs().then((r) => setDocs(r.documents)).catch(() => {})
@@ -482,6 +483,26 @@ function KnowledgeBaseCard() {
       load()
     } catch (err) {
       showToast(err.message)
+    }
+  }
+
+  const handleUpload = async (e) => {
+    const files = Array.from(e.target.files || [])
+    if (!files.length || uploading) return
+    setUploading(true)
+    try {
+      const { results } = await uploadKnowledgeDocs(files)
+      const ok = results.filter((r) => !r.error)
+      const failed = results.filter((r) => r.error)
+      const parts = [`Ingested ${ok.length} file${ok.length === 1 ? '' : 's'}`]
+      if (failed.length) parts.push(`${failed.length} failed`)
+      showToast(`${parts.join(', ')}.`, failed.length ? 'error' : 'success')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setUploading(false)
+      e.target.value = ''
     }
   }
 
@@ -512,6 +533,10 @@ function KnowledgeBaseCard() {
           ))}
         </ul>
       )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
+        <input type="file" accept=".txt,.md" multiple onChange={handleUpload} disabled={uploading} />
+        <span className="muted" style={{ fontSize: 12 }}>Upload .txt/.md files to ingest.</span>
+      </div>
       <button className="btn-outline" onClick={() => setOpen(false)} style={{ marginTop: 12 }}>Hide</button>
     </div>
   )
