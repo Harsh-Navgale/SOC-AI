@@ -211,20 +211,10 @@ export default function SystemHealth() {
 
       <section className="health-section">
         <h3>Core Services</h3>
-        <div className="health-grid">
+        <div className="health-grid health-grid--paired">
       <HealthCard title="Backend" data={health.backend}>
         <div className="stat-row">
           <Stat label="Uptime (s)" value={health.backend.uptime_seconds} />
-        </div>
-      </HealthCard>
-
-      <HealthCard title="MongoDB" data={health.mongodb}>
-        <div className="stat-row">
-          <Stat label="Storage (MB)" value={health.mongodb.storage_mb} />
-          <Stat label="Connections" value={health.mongodb.connections_current} />
-          <Stat label="Raw alerts" value={health.mongodb.collections?.raw_alerts} />
-          <Stat label="Incidents" value={health.mongodb.collections?.incidents} />
-          <Stat label="Users" value={health.mongodb.collections?.users} />
         </div>
       </HealthCard>
 
@@ -241,11 +231,40 @@ export default function SystemHealth() {
         </div>
       </HealthCard>
 
+      <HealthCard title="S3 Asset Inventory" data={{ ...health.s3_inventory, status: health.s3_inventory.configured ? 'ok' : 'not_configured' }}>
+        <div className="stat-row">
+          <Stat label="Expires" value={health.s3_inventory.expires_at} />
+        </div>
+      </HealthCard>
+
       <HealthCard title="Bedrock" data={{ ...health.bedrock, status: health.bedrock.configured ? 'ok' : 'not_configured' }}>
         <div className="stat-row">
           <Stat label="Auth mode" value={health.bedrock.auth_mode} />
           <Stat label="Source" value={health.bedrock.source} />
           <Stat label="Expires" value={health.bedrock.expires_at} />
+        </div>
+      </HealthCard>
+
+      <HealthCard
+        title="Scheduler / Background Jobs"
+        data={{ status: health.scheduler_jobs.active_alerts.length === 0 ? 'ok' : 'error' }}
+      >
+        {health.scheduler_jobs.active_alerts.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>All background jobs running normally.</p>
+        ) : (
+          health.scheduler_jobs.active_alerts.map((a) => (
+            <p key={a.source} className="muted health-error" style={{ margin: '4px 0' }}>{a.message}</p>
+          ))
+        )}
+      </HealthCard>
+
+      <HealthCard title="MongoDB" data={health.mongodb}>
+        <div className="stat-row">
+          <Stat label="Storage (MB)" value={health.mongodb.storage_mb} />
+          <Stat label="Connections" value={health.mongodb.connections_current} />
+          <Stat label="Raw alerts" value={health.mongodb.collections?.raw_alerts} />
+          <Stat label="Incidents" value={health.mongodb.collections?.incidents} />
+          <Stat label="Users" value={health.mongodb.collections?.users} />
         </div>
       </HealthCard>
 
@@ -262,25 +281,6 @@ export default function SystemHealth() {
           <Stat label="abuse.ch" value={health.threat_intel.abusech_configured ? 'configured' : 'not configured'} />
           <Stat label="Source" value={health.threat_intel.source} />
         </div>
-      </HealthCard>
-
-      <HealthCard title="S3 Asset Inventory" data={{ ...health.s3_inventory, status: health.s3_inventory.configured ? 'ok' : 'not_configured' }}>
-        <div className="stat-row">
-          <Stat label="Expires" value={health.s3_inventory.expires_at} />
-        </div>
-      </HealthCard>
-
-      <HealthCard
-        title="Scheduler / Background Jobs"
-        data={{ status: health.scheduler_jobs.active_alerts.length === 0 ? 'ok' : 'error' }}
-      >
-        {health.scheduler_jobs.active_alerts.length === 0 ? (
-          <p className="muted" style={{ margin: 0 }}>All background jobs running normally.</p>
-        ) : (
-          health.scheduler_jobs.active_alerts.map((a) => (
-            <p key={a.source} className="muted health-error" style={{ margin: '4px 0' }}>{a.message}</p>
-          ))
-        )}
       </HealthCard>
         </div>
       </section>
