@@ -44,10 +44,10 @@ function Stat({ label, value }) {
   )
 }
 
-function HealthCard({ title, data, children }) {
+function HealthCard({ title, data, children, style }) {
   if (!data) return null
   return (
-    <div className="health-card">
+    <div className="health-card" style={style}>
       <div className="health-card-header">
         <h3>{title}</h3>
         <StatusBadge status={data.status} />
@@ -232,7 +232,7 @@ export default function SystemHealth() {
         </div>
       </HealthCard>
 
-      <HealthCard title="Wazuh Manager" data={health.wazuh_manager}>
+      <HealthCard title="Wazuh Manager" data={health.wazuh_manager} style={{ gridColumn: 'span 2' }}>
         <div className="stat-row">
           <Stat label="Version" value={health.wazuh_manager.version} />
           <Stat label="Agents active" value={health.wazuh_manager.agents?.active} />
@@ -261,7 +261,7 @@ export default function SystemHealth() {
         ))}
       </HealthCard>
 
-      <HealthCard title="Wazuh Indexer" data={health.wazuh_indexer}>
+      <HealthCard title="Wazuh Indexer" data={health.wazuh_indexer} style={{ gridColumn: 'span 2' }}>
         <div className="stat-row">
           <Stat label="Cluster" value={health.wazuh_indexer.cluster_name} />
           <Stat label="Active shards" value={health.wazuh_indexer.active_shards} />
