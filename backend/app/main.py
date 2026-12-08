@@ -2121,7 +2121,7 @@ async def list_knowledge_docs(_user: dict = Depends(require_auth)):
     return {"documents": [{"filename": k, "chunk_count": v} for k, v in sorted(counts.items())]}
 
 
-@app.delete("/api/knowledge/{filename:path}")
+@app.delete("/api/knowledge")
 async def delete_knowledge_doc(filename: str, admin: dict = Depends(require_admin)):
     existing = collection.get(where={"source": filename}, include=[])
     if not existing["ids"]:
