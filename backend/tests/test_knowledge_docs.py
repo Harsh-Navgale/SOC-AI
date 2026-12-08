@@ -94,4 +94,6 @@ def test_ingest_chunks_overlap_so_boundary_text_isnt_split_across_both(client, m
     assert resp.json() == {"ingested_chunks": 2}
     documents = [call.kwargs["documents"][0] for call in fake_collection.upsert.call_args_list]
     assert documents[0] == text[:800]
-    assert documents[1][-150:] == text[650:800]  # the overlap region matches the first chunk's tail
+    # chunk1 covers text[650:900] (step=800-150), so the shared 150-char overlap with chunk0's
+    # tail sits at chunk1's start, not its end.
+    assert documents[1][:150] == text[650:800]

@@ -34,6 +34,11 @@ async def embed_text(text: str) -> list[float]:
 
 _CACHE_BOUNDARY = "\n<<<STABLE_PROMPT_BOUNDARY>>>\n"
 
+# How much worse than the single best match in a query's own results a chunk's distance can be
+# before _retrieve_context() drops it — see that function's docstring for why this is relative,
+# not an absolute distance cutoff.
+_RELATIVE_DISTANCE_CUTOFF = 2.5
+
 
 async def _generate_bedrock(prompt: str, model_id: str) -> dict:
     # A caller that inserted _CACHE_BOUNDARY (currently just ask_ai()) gets its stable head
@@ -130,13 +135,28 @@ def _retrieve_context(
     e.g. "case-<incident_id>") from the results via ChromaDB's native where filter — used by
     eval_harness.py so re-investigating an already-closed incident can't retrieve that same
     incident's own embedded precedent as "evidence" about itself. None (every existing caller)
-    is unchanged behavior."""
+    is unchanged behavior.
+
+    Also drops any result whose distance is much worse than the best match in this same query
+    (_RELATIVE_DISTANCE_CUTOFF) — a relative, self-calibrating cutoff rather than an absolute
+    one: this collection's default L2 distance has no fixed scale to pick a safe magic number
+    against, but "far worse than our own best hit" is always a meaningful signal regardless of
+    scale. Never drops the single best match, even if it's a weak one — some context beats none.
+    """
     query_kwargs = {"query_embeddings": [query_embedding], "n_results": n_results}
     if exclude_source:
         query_kwargs["where"] = {"source": {"$ne": exclude_source}}
     results = collection.query(**query_kwargs)
     docs = results.get("documents", [[]])[0]
     metadatas = results.get("metadatas", [[]])[0]
+    distances = results.get("distances", [[]])[0]
+
+    if distances:
+        best = min(distances)
+        keep = [i for i, d in enumerate(distances) if i == distances.index(best) or d <= best * _RELATIVE_DISTANCE_CUTOFF]
+        docs = [docs[i] for i in keep]
+        metadatas = [metadatas[i] for i in keep]
+
     context = "\n\n".join(docs)
     return context, [m.get("source", "unknown") for m in metadatas], docs, metadatas
 
@@ -166,6 +186,16 @@ def _wrap_untrusted(label: str, text: str) -> str:
     return f"{_UNTRUSTED_BEGIN.format(label=label)}\n{safe}\n{_UNTRUSTED_END}"
 
 
+def _build_retrieval_query(question: str, history: list[dict] | None, max_prior_user_turns: int = 2) -> str:
+    """Embeds recent analyst questions alongside the current one for retrieval, not just the
+    latest message alone — a follow-up that isn't self-contained ("what about the Mumbai one
+    instead?") still needs its referent from an earlier turn to retrieve the right chunks."""
+    if not history:
+        return question
+    prior_user_turns = [t["content"] for t in history if t.get("role") == "user"][-max_prior_user_turns:]
+    return " ".join([*prior_user_turns, question])
+
+
 def _format_history(history: list[dict] | None, max_turns: int = 6) -> str:
     if not history:
         return ""
@@ -183,7 +213,7 @@ async def ask_ai(
     started = time.perf_counter()
 
     try:
-        query_embedding = await embed_text(question)
+        query_embedding = await embed_text(_build_retrieval_query(question, history))
     except Exception as exc:
         logger.error("Embedding request to Bedrock failed: %s", exc)
         raise HTTPException(status_code=503, detail="AI embedding service unavailable")
@@ -610,9 +640,29 @@ async def investigate_incident(
         "Rule health reasoning: <one sentence>"
     )
 
+    # Static instructions first, variable per-case data after _CACHE_BOUNDARY — same split
+    # _generate_bedrock() already uses for ask_ai(). This prompt's head is identical on every
+    # single call regardless of incident (unlike ask_ai, where only a short preamble is truly
+    # static), so caching it here has far higher hit volume: every auto-investigation tick.
     context_prompt = f"""You are a SOC analyst assistant producing a structured investigation report for a security incident.
 {_UNTRUSTED_DATA_NOTICE}
 
+Weigh the threat intelligence heavily: a source IP with real malicious findings (VirusTotal
+detections, high AbuseIPDB confidence, URLhaus/ThreatFox hits) should raise your severity and
+confidence, while a clean or unavailable result should not by itself be treated as reassuring.
+If the asset info identifies a known, named host, treat this as a real asset in our environment
+and weigh potential business impact accordingly — an unmatched IP carries no such signal either
+way. If the instance/client info identifies a specific client, factor that into Impact and
+Owning team — a named client raises the stakes of getting this wrong. If a confirmed-disposition
+precedent above closely matches this case's rule and pattern, say so explicitly in Probable cause
+or Summary — but still form your own Verdict and Rule health from this case's own evidence; do
+not copy a precedent's disposition without justification.
+
+Decide whether this is a real attack, noise, or expected internal behavior (Verdict), and
+whether it originated from outside our network or from something internal like a
+misconfiguration, routine internal traffic, or an insider (Origin). Escalate is a hard yes/no:
+say yes only if this needs a human paged right now, independent of the Severity/Priority scale.
+{_CACHE_BOUNDARY}
 Incident details:
 {_incident_summary(incident)}
 
@@ -641,22 +691,6 @@ identical):
 Relevant organizational knowledge/playbooks (generic guidance, not case-specific precedent):
 {generic_context}
 
-Weigh the threat intelligence heavily: a source IP with real malicious findings (VirusTotal
-detections, high AbuseIPDB confidence, URLhaus/ThreatFox hits) should raise your severity and
-confidence, while a clean or unavailable result should not by itself be treated as reassuring.
-If the asset info identifies a known, named host, treat this as a real asset in our environment
-and weigh potential business impact accordingly — an unmatched IP carries no such signal either
-way. If the instance/client info identifies a specific client, factor that into Impact and
-Owning team — a named client raises the stakes of getting this wrong. If a confirmed-disposition
-precedent above closely matches this case's rule and pattern, say so explicitly in Probable cause
-or Summary — but still form your own Verdict and Rule health from this case's own evidence; do
-not copy a precedent's disposition without justification.
-
-Decide whether this is a real attack, noise, or expected internal behavior (Verdict), and
-whether it originated from outside our network or from something internal like a
-misconfiguration, routine internal traffic, or an insider (Origin). Escalate is a hard yes/no:
-say yes only if this needs a human paged right now, independent of the Severity/Priority scale.
-
 {rule_health_instruction}"""
 
     # The toggle is checked first, before resolving the model at all — off (the default) means
@@ -669,11 +703,18 @@ say yes only if this needs a human paged right now, independent of the Severity/
         primary = routed_model or await pipeline_settings.get_default_ai_model() or f"bedrock:{DEFAULT_BEDROCK_CHAT_MODEL}"
         structured_model_id = primary[len("bedrock:"):] if _is_claude_on_bedrock(primary) else None
 
+    # Same head/tail split _generate_bedrock() does for the non-structured path below — done
+    # explicitly here too since the structured path calls bedrock_client directly and would
+    # otherwise skip caching (and leak the literal boundary marker into the model's input).
+    _ctx_head, _ctx_sep, _ctx_tail = context_prompt.partition(_CACHE_BOUNDARY)
+    structured_system_text, structured_user_text = (_ctx_head, _ctx_tail) if _ctx_sep else ("", _ctx_head)
+
     if structured_model_id:
         try:
             logger.debug("investigate_incident: structured path, incident=%s model=%s", incident.get("_id"), structured_model_id)
             sgen = await bedrock_client.invoke_structured(
-                context_prompt, structured_model_id, "submit_investigation", _INVESTIGATION_SCHEMA,
+                structured_user_text, structured_model_id, "submit_investigation", _INVESTIGATION_SCHEMA,
+                system_text=structured_system_text,
             )
             parsed = _normalize_structured(sgen["data"])
             if is_vuln:

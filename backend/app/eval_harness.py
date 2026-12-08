@@ -16,16 +16,28 @@ itself. exclude_precedent_source (rag.py's investigate_incident()/_retrieve_cont
 exactly that one document out of retrieval for every eval call below.
 """
 import logging
+import uuid
 from datetime import datetime, timezone
 
 from app.db import db, incidents
 from app.rag import investigate_incident
 from app.risk_score import compute_risk_score
+from app import notifications, ws_manager
 
 logger = logging.getLogger("soc.eval_harness")
 
 eval_reports = db["eval_reports"]
 _REPORT_ID = "latest"
+
+# Separate from eval_reports (which only ever holds the one "latest" doc) — this is what makes
+# the harness a regression gate instead of a one-off snapshot: each run's agreement_rate is kept
+# so the next run can be compared against it, not just read in isolation.
+eval_history = db["eval_history"]
+_HISTORY_KEEP = 50
+# A drop of more than this many percentage points vs. the previous run's agreement_rate is
+# treated as a real regression worth paging an admin about, not normal sampling noise (each run
+# is a different random sample of closed incidents, so some run-to-run variance is expected).
+_REGRESSION_THRESHOLD = 0.10
 
 DISPOSITIONS = ("true_positive", "false_positive", "benign_positive")
 # "needs_review" is a valid AI verdict but never a valid disposition (schemas.CloseIncidentRequest
@@ -35,6 +47,41 @@ _MATRIX_COLUMNS = DISPOSITIONS + ("needs_review", "unparsed")
 
 async def get_latest_report() -> dict | None:
     return await eval_reports.find_one({"_id": _REPORT_ID})
+
+
+async def get_history(limit: int = _HISTORY_KEEP) -> list[dict]:
+    cursor = eval_history.find({}, {"_id": 0}).sort("finished_at", -1).limit(limit)
+    return [doc async for doc in cursor]
+
+
+async def _record_history_and_check_regression(report: dict) -> None:
+    """Appends this run to eval_history and compares it against the immediately preceding run
+    — the one real behavior a bare "latest report" snapshot can't provide. A None agreement_rate
+    (every sampled case errored) can't be compared, so it's skipped rather than treated as 0."""
+    previous = await eval_history.find_one({}, sort=[("finished_at", -1)])
+
+    await eval_history.insert_one({
+        "_id": str(uuid.uuid4()),
+        "sample_size_requested": report["sample_size_requested"],
+        "sample_size_scored": report["sample_size_scored"],
+        "agreement_rate": report["agreement_rate"],
+        "finished_at": report["finished_at"],
+    })
+
+    stale_ids = [doc["_id"] async for doc in eval_history.find({}, {"_id": 1}).sort("finished_at", -1).skip(_HISTORY_KEEP)]
+    if stale_ids:
+        await eval_history.delete_many({"_id": {"$in": stale_ids}})
+
+    if previous and previous.get("agreement_rate") is not None and report["agreement_rate"] is not None:
+        drop = previous["agreement_rate"] - report["agreement_rate"]
+        if drop > _REGRESSION_THRESHOLD:
+            await notifications.create(
+                f"AI accuracy eval dropped from {previous['agreement_rate']:.0%} to "
+                f"{report['agreement_rate']:.0%} agreement with confirmed dispositions "
+                "(previous run vs. this one) — review recent prompt/RAG/model changes.",
+                "eval_regression", user=None,
+            )
+            await ws_manager.broadcast({"type": "notifications_changed"})
 
 
 async def run_eval(sample_size: int) -> None:
@@ -83,19 +130,18 @@ async def run_eval(sample_size: int) -> None:
                 agreements += 1
 
         scored = len(sample) - errors
-        await eval_reports.update_one(
-            {"_id": _REPORT_ID},
-            {"$set": {
-                "status": "done",
-                "sample_size_requested": sample_size,
-                "sample_size_scored": scored,
-                "errors": errors,
-                "agreement_rate": round(agreements / scored, 4) if scored else None,
-                "confusion_matrix": matrix,
-                "started_at": started_at,
-                "finished_at": datetime.now(timezone.utc).isoformat(),
-            }},
-        )
+        finished_report = {
+            "status": "done",
+            "sample_size_requested": sample_size,
+            "sample_size_scored": scored,
+            "errors": errors,
+            "agreement_rate": round(agreements / scored, 4) if scored else None,
+            "confusion_matrix": matrix,
+            "started_at": started_at,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }
+        await eval_reports.update_one({"_id": _REPORT_ID}, {"$set": finished_report})
+        await _record_history_and_check_regression(finished_report)
     except Exception as exc:
         logger.exception("Eval run failed")
         await eval_reports.update_one(

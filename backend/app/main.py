@@ -781,6 +781,13 @@ async def get_latest_eval_report(_admin: dict = Depends(require_admin)):
     return report
 
 
+@app.get("/api/eval/history")
+async def get_eval_history(_admin: dict = Depends(require_admin)):
+    """Past runs' agreement_rate over time — see eval_harness.py's _record_history_and_check_regression
+    for the notification fired when a new run drops sharply vs. the one before it."""
+    return {"runs": await eval_harness.get_history()}
+
+
 # ---- Alerts & incidents (cases) ----
 
 # A Wazuh rule level of 10+ is the same "high severity" threshold used everywhere else in this

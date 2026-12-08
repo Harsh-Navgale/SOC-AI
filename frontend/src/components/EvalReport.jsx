@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { runEval, getLatestEvalReport } from '../api.js'
+import { runEval, getLatestEvalReport, getEvalHistory } from '../api.js'
 import EmptyState from './EmptyState.jsx'
 import { IconTarget } from './icons.jsx'
 import { useToast } from '../ToastContext.jsx'
@@ -14,6 +14,7 @@ function pct(fraction) {
 
 export default function EvalReport() {
   const [report, setReport] = useState(null)
+  const [history, setHistory] = useState([])
   const [sampleSize, setSampleSize] = useState(10)
   const [starting, setStarting] = useState(false)
   const { showToast } = useToast()
@@ -28,6 +29,7 @@ export default function EvalReport() {
         if (e.message === 'No eval run has ever been started') setReport({ status: 'never_run' })
         else showToast(e.message)
       })
+    getEvalHistory().then((r) => setHistory(r.runs)).catch(() => {})
   }
 
   useEffect(() => {
@@ -146,6 +148,32 @@ export default function EvalReport() {
           <p className="muted" style={{ marginTop: 12, fontSize: 11.5 }}>
             Last run: {new Date(report.finished_at).toLocaleString()}
           </p>
+
+          {history.length > 1 && (
+            <>
+              <h3 style={{ marginTop: 20, marginBottom: 8 }}>Recent runs</h3>
+              <p className="muted" style={{ marginTop: 0, marginBottom: 12, fontSize: 12 }}>
+                A drop of more than 10 points from one run to the next fires an admin
+                notification automatically — see Activity for past alerts.
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <table>
+                  <thead>
+                    <tr><th>Finished</th><th>Agreement rate</th><th>Scored</th></tr>
+                  </thead>
+                  <tbody>
+                    {history.map((run) => (
+                      <tr key={run.finished_at}>
+                        <td>{new Date(run.finished_at).toLocaleString()}</td>
+                        <td className="mono">{pct(run.agreement_rate)}</td>
+                        <td className="mono">{run.sample_size_scored}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>

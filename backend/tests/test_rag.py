@@ -1125,3 +1125,146 @@ def test_embed_case_resolution_embeds_the_confirmed_disposition_and_tags_metadat
         "source": "case-inc-1", "type": "resolved_case",
         "disposition": "false_positive", "rule_key": "100100",
     }
+
+
+# ---- _retrieve_context: relative distance cutoff ----
+
+def test_retrieve_context_drops_a_result_far_worse_than_the_best_match(monkeypatch):
+    def fake_query(query_embeddings, n_results, where=None):
+        return {
+            "documents": [["best match", "mediocre", "way off topic"]],
+            "metadatas": [[{"source": "a"}, {"source": "b"}, {"source": "c"}]],
+            "distances": [[0.1, 0.2, 5.0]],  # "c" is 50x worse than the best — well past cutoff
+        }
+
+    monkeypatch.setattr(rag.collection, "query", fake_query)
+
+    context, sources, docs, metadatas = rag._retrieve_context([0.1], n_results=3)
+
+    assert sources == ["a", "b"]
+    assert docs == ["best match", "mediocre"]
+    assert "way off topic" not in context
+
+
+def test_retrieve_context_always_keeps_the_single_best_match_even_if_weak(monkeypatch):
+    def fake_query(query_embeddings, n_results, where=None):
+        return {
+            "documents": [["only match"]],
+            "metadatas": [[{"source": "a"}]],
+            "distances": [[9.0]],  # objectively weak, but it's all there is
+        }
+
+    monkeypatch.setattr(rag.collection, "query", fake_query)
+
+    context, sources, docs, metadatas = rag._retrieve_context([0.1], n_results=1)
+
+    assert sources == ["a"]
+    assert docs == ["only match"]
+
+
+def test_retrieve_context_keeps_everything_when_scores_are_close(monkeypatch):
+    def fake_query(query_embeddings, n_results, where=None):
+        return {
+            "documents": [["a", "b", "c"]],
+            "metadatas": [[{"source": "a"}, {"source": "b"}, {"source": "c"}]],
+            "distances": [[0.10, 0.12, 0.15]],  # all within the relative cutoff of the best
+        }
+
+    monkeypatch.setattr(rag.collection, "query", fake_query)
+
+    _, sources, docs, _ = rag._retrieve_context([0.1], n_results=3)
+
+    assert sources == ["a", "b", "c"]
+
+
+# ---- conversation-aware retrieval (_build_retrieval_query) ----
+
+def test_build_retrieval_query_combines_recent_user_turns_with_the_question():
+    history = [
+        {"role": "user", "content": "what about 172.20.8.137"},
+        {"role": "assistant", "content": "that host is clean"},
+        {"role": "user", "content": "what about the Mumbai office instead"},
+    ]
+
+    query = rag._build_retrieval_query("same question, different context", history)
+
+    assert "what about 172.20.8.137" in query
+    assert "what about the Mumbai office instead" in query
+    assert "same question, different context" in query
+    assert "that host is clean" not in query  # assistant turns aren't the analyst's own words
+
+
+def test_build_retrieval_query_is_just_the_question_with_no_history():
+    assert rag._build_retrieval_query("hello", None) == "hello"
+    assert rag._build_retrieval_query("hello", []) == "hello"
+
+
+def test_ask_ai_embeds_the_retrieval_query_not_just_the_bare_question(monkeypatch):
+    captured = {}
+
+    async def fake_embed_text(text):
+        captured["embedded"] = text
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=6, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    history = [{"role": "user", "content": "earlier question about Mumbai"}]
+    asyncio.run(rag.ask_ai("follow-up question", history=history))
+
+    assert "earlier question about Mumbai" in captured["embedded"]
+    assert "follow-up question" in captured["embedded"]
+
+
+# ---- investigate_incident: prompt caching on the structured-output path ----
+
+def test_investigate_incident_structured_path_splits_the_prompt_for_caching(monkeypatch):
+    captured = {}
+
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=5, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_structured_enabled():
+        return True
+
+    async def fake_get_default():
+        return "bedrock:anthropic.claude-haiku-4-5-v1:0"
+
+    async def fake_invoke_structured(user_text, model_id, tool_name, tool_schema, system_text=""):
+        captured["user_text"] = user_text
+        captured["system_text"] = system_text
+        return {
+            "data": {
+                "severity": "high", "confidence": "high", "verdict": "true_positive", "origin": "external",
+                "escalate": True, "category": "brute_force", "owning_team": "Network/Perimeter Security",
+                "impact": "x", "priority": "high", "probable_cause": "x", "summary": "bad",
+                "recommended_actions": [], "rule_health": "appears_sound", "rule_health_reasoning": "fine",
+            },
+            "model_used": model_id, "prompt_tokens": 10, "completion_tokens": 5,
+        }
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag.pipeline_settings, "is_structured_output_enabled", fake_structured_enabled)
+    monkeypatch.setattr(rag.pipeline_settings, "get_default_ai_model", fake_get_default)
+    monkeypatch.setattr(rag.bedrock_client, "invoke_structured", fake_invoke_structured)
+
+    incident = {"_id": "inc-1", "source_ip": "1.2.3.4", "rule_description": "test", "alert_count": 1, "max_level": 5, "mitre_tactics": []}
+    asyncio.run(rag.investigate_incident(incident))
+
+    # The boundary marker itself must never reach the model as literal text in either part.
+    assert rag._CACHE_BOUNDARY not in captured["system_text"]
+    assert rag._CACHE_BOUNDARY not in captured["user_text"]
+    assert "You are a SOC analyst" in captured["system_text"]
+    assert "Incident details" in captured["user_text"]
+    assert "Incident details" not in captured["system_text"]

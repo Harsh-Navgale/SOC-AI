@@ -310,6 +310,7 @@ export const setAutoInvestigateConcurrencySetting = (concurrency) =>
 
 export const runEval = (sampleSize) => request('/eval/run', { method: 'POST', body: JSON.stringify({ sample_size: sampleSize }) })
 export const getLatestEvalReport = () => request('/eval/latest')
+export const getEvalHistory = () => request('/eval/history')
 
 export const listConversations = () => request('/conversations')
 export const getConversation = (id) => request(`/conversations/${id}`)

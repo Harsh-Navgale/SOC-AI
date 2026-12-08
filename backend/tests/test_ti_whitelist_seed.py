@@ -10,8 +10,10 @@ def test_seed_from_file_loads_entries_and_skips_comments(mock_db, tmp_path, monk
 
     asyncio.run(ti_whitelist.seed_from_file())
 
-    values = {doc["value"] async for doc in ti_whitelist.whitelist.find({}, {"value": 1})}
-    assert values == {"203.0.113.4", "198.51.100.0/24"}
+    async def _values():
+        return {doc["value"] async for doc in ti_whitelist.whitelist.find({}, {"value": 1})}
+
+    assert asyncio.run(_values()) == {"203.0.113.4", "198.51.100.0/24"}
 
 
 def test_seed_from_file_is_idempotent_across_restarts(mock_db, tmp_path, monkeypatch):
@@ -22,8 +24,10 @@ def test_seed_from_file_is_idempotent_across_restarts(mock_db, tmp_path, monkeyp
     asyncio.run(ti_whitelist.seed_from_file())
     asyncio.run(ti_whitelist.seed_from_file())  # simulates a second backend startup
 
-    docs = [doc async for doc in ti_whitelist.whitelist.find({}, {"value": 1})]
-    assert len(docs) == 1
+    async def _docs():
+        return [doc async for doc in ti_whitelist.whitelist.find({}, {"value": 1})]
+
+    assert len(asyncio.run(_docs())) == 1
 
 
 def test_seed_from_file_does_nothing_when_file_is_absent(mock_db, tmp_path, monkeypatch):
@@ -31,5 +35,7 @@ def test_seed_from_file_does_nothing_when_file_is_absent(mock_db, tmp_path, monk
 
     asyncio.run(ti_whitelist.seed_from_file())  # must not raise
 
-    docs = [doc async for doc in ti_whitelist.whitelist.find({}, {"value": 1})]
-    assert docs == []
+    async def _docs():
+        return [doc async for doc in ti_whitelist.whitelist.find({}, {"value": 1})]
+
+    assert asyncio.run(_docs()) == []
