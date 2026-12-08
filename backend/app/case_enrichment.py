@@ -24,20 +24,41 @@ incidents = db["incidents"]
 _ORG_CONTEXT_CACHE_TTL_SECONDS = 24 * 60 * 60
 
 EXTRACTION_PROMPT = """You extract the instance name and client name for a specific host from
-organizational documentation excerpts, if present.
+organizational documentation excerpts. This mapping feeds into automated incident triage —
+a wrong match assigns an incident to the wrong team and client, so precision matters more
+than coverage.
 
-Host identifiers to match against: {identifiers}
+HOST IDENTIFIERS TO MATCH:
+{identifiers}
 
-Organizational knowledge excerpts:
+Match these identifiers against the documentation below. An identifier may appear as an IP
+address, hostname, FQDN, instance ID, or alias — match on any of these, but only when the
+documentation clearly associates it with this specific host.
+
+MATCHING RULES:
+1. Exact matches only. Do not fuzzy-match, infer from IP proximity (e.g., 10.0.1.5 does not
+   imply it belongs to the same instance as 10.0.1.6), or guess from naming conventions
+   (e.g., "prod-web-03" does not imply it belongs to client "Web" or instance "prod-web").
+2. If multiple excerpts mention the same identifier with conflicting instance or client names,
+   return null for the conflicting field — do not pick one.
+3. If the documentation mentions the identifier only in a generic context (e.g., a subnet
+   range, a load balancer pool, a DHCP scope) without tying it to a specific named instance
+   or client, return null — a pool membership is not an instance identity.
+4. instance_name is the specific deployment, environment, or service instance this host
+   belongs to (e.g., "prod-payments", "staging-auth", "client-acme-web").
+5. client_name is the customer, tenant, or business unit this host serves. If the
+   documentation shows an instance-to-client mapping, follow it. If it only shows the
+   instance without a client association, return null for client_name.
+
+ORGANIZATIONAL KNOWLEDGE EXCERPTS:
 {context}
 
-Respond with ONLY a JSON object in exactly this shape, no other text:
+Respond with ONLY a valid JSON object in exactly this shape, no other text:
 {{"instance_name": "<name or null>", "client_name": "<name or null>"}}
 
-Use null (not the string "none"/"n/a"/"unknown") for either field if the excerpts don't clearly
-identify it for this specific host.
+Use null (the JSON literal, not the string "null", "none", "n/a", or "unknown") for either
+field if the excerpts don't clearly identify it for this specific host.
 """
-
 
 def _normalize_ip(ip: str) -> str:
     return ip.strip().lower()

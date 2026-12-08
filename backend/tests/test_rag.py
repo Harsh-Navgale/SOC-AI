@@ -112,9 +112,9 @@ def test_ask_ai_prompt_contains_the_cache_boundary_after_the_stable_header(monke
 
     assert rag._CACHE_BOUNDARY in captured["prompt"]
     head, _, tail = captured["prompt"].partition(rag._CACHE_BOUNDARY)
-    assert "You are a SOC" in head
-    assert "Organization knowledge" in tail
-    assert "Organization knowledge" not in head
+    assert "You are a Tier-2 SOC" in head
+    assert "CONTEXT INPUTS" in tail
+    assert "CONTEXT INPUTS" not in head
 
 
 # ---- ask_ai: must defer to the configured default model, never hardcode a fallback ----
@@ -1265,6 +1265,6 @@ def test_investigate_incident_structured_path_splits_the_prompt_for_caching(monk
     # The boundary marker itself must never reach the model as literal text in either part.
     assert rag._CACHE_BOUNDARY not in captured["system_text"]
     assert rag._CACHE_BOUNDARY not in captured["user_text"]
-    assert "You are a SOC analyst" in captured["system_text"]
+    assert "You are a senior SOC analyst" in captured["system_text"]
     assert "Incident details" in captured["user_text"]
     assert "Incident details" not in captured["system_text"]

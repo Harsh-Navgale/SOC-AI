@@ -25,29 +25,57 @@ exclusion_rules = db["exclusion_rules"]
 ALLOWED_FIELDS = ["rule.description", "rule.id", "rule.groups", "agent.name", "agent.ip", "source_ip", "mitre.tactic"]
 ALLOWED_OPERATORS = ["contains", "equals"]
 
-STRUCTURING_PROMPT = """You turn a security analyst's plain-language description of alerts to
-ignore into a strict JSON filter.
+STRUCTURING_PROMPT = """You convert a security analyst's plain-language description of alerts to
+ignore into a strict JSON filter. This filter will be applied automatically to suppress matching
+alerts — a wrong filter silently hides real threats or fails to suppress the intended noise.
+Precision is critical.
 
-Allowed fields: {fields}
-Allowed operators: {operators}
-- "source_ip" is the alert's source IP address.
-- "mitre.tactic" matches against the alert's MITRE ATT&CK tactic(s).
-- "rule.groups" matches against the Wazuh rule group(s) tagging the alert (e.g. "sca" for
-  Security Configuration Assessment, "rootcheck", "vulnerability-detector").
-- Use "contains" for partial/substring matches, "equals" for an exact match.
+ALLOWED FIELDS:
+{fields}
 
-Analyst's description:
+FIELD DEFINITIONS:
+- "source_ip": The alert's source IP address. Use "equals" for a specific IP, "contains" for
+  a subnet prefix (e.g., "10.0.1." to match 10.0.1.0/24 — note the trailing dot).
+- "mitre.tactic": The alert's MITRE ATT&CK tactic(s). Use the canonical lowercase name
+  (e.g., "initial-access", "lateral-movement", "credential-access"). Use "equals" unless the
+  analyst describes a partial match.
+- "rule.groups": The Wazuh rule group(s) tagging the alert (e.g., "sca" for Security
+  Configuration Assessment, "rootcheck", "vulnerability-detector", "web", "authentication").
+  Use "equals" for a specific group name.
+- "rule.description": The human-readable rule description text. Use "contains" with a
+  distinctive key phrase from the analyst's description. Prefer a phrase specific enough to
+  avoid matching unrelated rules.
+
+ALLOWED OPERATORS:
+{operators}
+- "equals": Exact, case-sensitive match. Use for IPs, known group names, and tactic names.
+- "contains": Substring match. Use for partial descriptions, IP prefixes, or broad categories.
+
+ANALYST'S DESCRIPTION:
 {description}
 
-Respond with ONLY a JSON object in exactly this shape, no other text:
-{{"criteria": [{{"field": "<one of the allowed fields>", "operator": "<contains|equals>", "value": "<text to match>"}}]}}
+CONVERSION RULES:
+1. Only include a criterion for a condition the analyst actually mentioned. Do NOT add criteria
+   for fields they did not reference — extra criteria create an AND condition that makes the
+   filter more restrictive than intended, potentially matching nothing.
+2. Never use placeholder values like "none", "n/a", "unknown", "any", or empty strings. A
+   criterion with a fabricated value will never match anything and silently makes the entire
+   filter useless.
+3. All criteria must match together (AND logic) for an alert to be suppressed. If the analyst
+   describes an OR condition ("ignore alerts from 10.0.1.5 or 10.0.2.8"), you cannot represent
+   this — include only the first condition and note the limitation in a "note" field.
+4. If the description clearly maps to a specific field (IP, tactic, group), use that field.
+   If it only describes the alert in general terms, fall back to "rule.description" with the
+   analyst's own key phrase as the "contains" value — pick the most distinctive phrase, not
+   a generic word like "alert" or "failed".
+5. For IP-based filters: if the analyst says a single IP, use "equals". If they describe a
+   range or subnet, use "contains" with the common prefix including the trailing dot separator.
+6. Do not infer or expand the analyst's intent. "Ignore SCA alerts" means add a criterion for
+   rule.groups equals "sca" — do not also add criteria for related groups like "rootcheck"
+   unless the analyst said so.
 
-Only include a criterion for a condition the analyst actually mentioned — do NOT list every
-allowed field with a placeholder like "none"/"n/a"/"unknown" for the ones they didn't mention.
-A criterion with a made-up placeholder value would never match anything and silently make the
-whole rule useless. All conditions you do include must match together (AND) for an alert to be
-excluded. If the description doesn't clearly map to any allowed field, do your best with
-"rule.description" using the analyst's own key phrase as the value.
+Respond with ONLY a valid JSON object in exactly this shape, no other text:
+{{"criteria": [{{"field": "<one of the allowed fields>", "operator": "<contains|equals>", "value": "<text to match>"}}]}}
 """
 
 

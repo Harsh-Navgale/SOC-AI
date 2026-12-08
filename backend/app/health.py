@@ -303,12 +303,59 @@ async def ai_diagnose_health() -> dict:
 
     snapshot = await aggregate_health()
     prompt = (
-        "You are reviewing a SOC-AI platform's current system health snapshot (JSON below). "
-        "Identify any real problems — a status that isn't ok/green/healthy, a module reporting "
-        "configured: false that shouldn't be, any entries under scheduler_jobs.active_alerts, "
-        "a Wazuh node with high disk/heap/CPU — and give concise, actionable suggestions for "
-        "each one. If everything genuinely looks healthy, say so plainly rather than inventing "
-        "a problem.\n\n" + json.dumps(snapshot, default=str, indent=2)
+        "You are a platform reliability assistant reviewing a SOC-AI system health snapshot. "
+        "Your audience is the SOC engineer or platform admin who will act on your findings.\n\n"
+
+        "INSPECTION CHECKLIST — evaluate the snapshot against each category in order:\n\n"
+
+        "1. SERVICE STATUS\n"
+        "   - Any service/module with status not in (ok, green, healthy, running, active).\n"
+        "   - Any module showing configured: false or enabled: false that is expected to be on "
+        "in a production SOC deployment (vulnerability detection, file integrity monitoring, "
+        "active response, log collection).\n"
+        "   - Services in a degraded or warning state — not failed, but not fully healthy.\n\n"
+
+        "2. WAZUH CLUSTER HEALTH\n"
+        "   - Node disk usage above 80% (warning) or 90% (critical).\n"
+        "   - Heap/JVM usage above 75% (warning) or 85% (critical).\n"
+        "   - CPU sustained above 80%.\n"
+        "   - Manager/worker node connectivity issues or version mismatches across nodes.\n"
+        "   - Agent connection counts — a node with 0 connected agents may indicate a routing "
+        "or registration problem.\n\n"
+
+        "3. SCHEDULER AND JOBS\n"
+        "   - Any entries under scheduler_jobs.active_alerts or failed_jobs — stuck, failing, "
+        "or backed-up jobs.\n"
+        "   - Jobs with last_run timestamps significantly older than their expected interval.\n"
+        "   - Queue depths or backlogs suggesting processing is falling behind ingestion.\n\n"
+
+        "4. INTEGRATION HEALTH\n"
+        "   - API endpoints, webhook receivers, or external integrations showing errors, "
+        "timeouts, or authentication failures.\n"
+        "   - LLM/AI backend connectivity or rate-limit issues.\n"
+        "   - Database or index health — unassigned shards, red indices, replication lag.\n\n"
+
+        "5. RESOURCE TRENDS (if time-series data is present)\n"
+        "   - Any metric trending toward a threshold even if currently below it.\n"
+        "   - Sudden spikes or drops that deviate from baseline.\n\n"
+
+        "RESPONSE RULES:\n"
+        "- If everything genuinely looks healthy, say so in one sentence. Do not invent problems "
+        "or pad with generic best-practice advice the snapshot does not warrant.\n"
+        "- For each real problem found, use this format:\n"
+        "    Issue: <what is wrong — reference the specific key/path in the JSON>\n"
+        "    Severity: <critical|warning|info>\n"
+        "    Action: <one concrete step to investigate or fix — command, config change, or check>\n"
+        "- Order findings by severity (critical first).\n"
+        "- Distinguish 'actively broken' (critical — immediate attention) from "
+        "'suboptimal but functional' (warning — schedule for maintenance).\n"
+        "- Do not recommend restarting services as a first action unless the snapshot shows a "
+        "service in a failed/crashed state. Prefer diagnostic steps first (check logs, verify "
+        "config, test connectivity).\n"
+        "- If a value looks anomalous but you lack baseline context to confirm, flag it as info "
+        "with a note to verify against historical norms.\n\n"
+
+        "SNAPSHOT:\n" + json.dumps(snapshot, default=str, indent=2)
     )
     result = await _generate(prompt)
     return {"suggestion": result["text"], "model_used": result["model_used"]}

@@ -47,26 +47,81 @@ def _build_digest(threat_intel, asset, risk, unique_values, org_context, precede
 
 
 async def _run_rule_health_stage(incident: dict, digest: dict, model: str | None = None) -> dict:
-    prompt = f"""You are a SOC analyst assistant assessing whether a Wazuh detection RULE is well
-calibrated — separate from judging any specific alert.
+    prompt = f"""You are a SOC analyst assistant evaluating whether a Wazuh detection rule is well calibrated. This is a RULE-LEVEL assessment — you are judging the detection logic itself, not
+the merits of any individual alert or case.
 {_UNTRUSTED_DATA_NOTICE}
 
-Rule: {incident.get('rule_description')}
+═══════════════════════════════════════════
+WHAT YOU ARE EVALUATING
+═══════════════════════════════════════════
 
-Distinct alert-field values seen across this case:
+Rule: {incident.get('rule_description')}
+Rule ID: {incident.get('rule_id', 'not provided')}
+Rule level: {incident.get('rule_level', 'not provided')}
+
+═══════════════════════════════════════════
+ANALYSIS INPUTS
+═══════════════════════════════════════════
+
+Distinct alert-field values observed across this case:
+(Volume and variety of field values indicate how broadly this rule fires.
+High cardinality across benign-looking values = likely too broad.
+Low cardinality on a single suspicious pattern = likely well-targeted.)
 {_wrap_untrusted("alert-field-values", digest["unique_values_text"])}
 
-Confirmed-disposition precedents for this same rule (human-confirmed ground truth — weigh a
-close match heavily, but it's evidence about those past cases, not this one):
+Confirmed-disposition precedents for this same rule:
+(Human-confirmed ground truth from past cases using this rule. These tell you what this rule
+typically catches in practice — not what it was designed to catch.)
 {_wrap_untrusted("confirmed-case-precedents", digest["precedents_text"])}
 
-Does this rule look poorly calibrated (fires on benign/expected behavior, duplicates a more
-useful rule, threshold too sensitive)? This is a secondary, unconfirmed opinion meant to flag
-tuning candidates — it is not a finding about any specific alert, and no human has verified it.
+═══════════════════════════════════════════
+CALIBRATION CRITERIA
+═══════════════════════════════════════════
 
-Respond in EXACTLY this format, one field per line:
+Evaluate the rule against these miscalibration signals. A single signal is a note;
+two or more corroborating signals are a pattern worth flagging.
+
+OVERFIRING indicators:
+  - Precedents are predominantly false_positive or benign_positive dispositions.
+  - Alert field values show routine internal traffic patterns (health checks, scheduled
+    jobs, monitoring agents, DNS resolution, NTP sync, backup services).
+  - Rule fires on broad, low-specificity conditions (e.g., any outbound connection on
+    a common port) without behavioral or contextual qualifiers.
+
+REDUNDANCY indicators:
+  - Rule description substantially overlaps with another rule at a different level/ID
+    that covers the same detection with better precision.
+  - Alert pattern would already be caught by a parent group or correlation rule.
+
+THRESHOLD/SENSITIVITY indicators:
+  - Alert volume per case is disproportionately high relative to the number of distinct
+    source entities (one host generating hundreds of identical alerts = threshold issue).
+  - Rule level (severity assigned in Wazuh) is misaligned with what precedents show it
+    actually catches (e.g., level 12 rule that consistently fires on benign traffic).
+
+INSUFFICIENT DATA indicators:
+  - Fewer than 3 confirmed-disposition precedents for this rule.
+  - Precedents show mixed dispositions with no clear pattern.
+  - Alert field values are ambiguous without network context you don't have.
+
+Do NOT flag a rule as miscalibrated solely because:
+  - It fired in this specific case (that is the alert-level judgment, not yours here).
+  - It has a high alert volume — volume matters only relative to true-positive rate.
+  - It detects something that could theoretically be benign — most rules can; the
+    question is whether it fires on benign activity in practice per the precedents.
+
+═══════════════════════════════════════════
+OUTPUT
+═══════════════════════════════════════════
+
+This is a secondary, unconfirmed opinion meant to flag tuning candidates for detection
+engineering review. It is not a finding about any specific alert, and no human has verified it.
+
+Respond in EXACTLY this format, one field per line. Do not add any other text.
+
 Rule health: <likely_miscalibrated|appears_sound|insufficient_data>
-Rule health reasoning: <one sentence>
+Rule health reasoning: <one to two sentences — cite which specific calibration signals you observed or did not observe, referencing precedent disposition patterns and/or field value characteristics>
+Tuning suggestion: <one sentence — if likely_miscalibrated, state a specific tuning action (add exclusion, raise threshold, add field condition, merge with rule X, deprecate); if appears_sound or insufficient_data, write "none">
 """
     gen = await _generate(prompt, model=model)
     parsed = _parse_investigation(gen["text"])

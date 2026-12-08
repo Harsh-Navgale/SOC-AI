@@ -221,20 +221,56 @@ async def ask_ai(
     context, sources, chunks, _ = _retrieve_context(query_embedding)
     history_block = _format_history(history)
 
-    prompt = f"""You are a SOC (Security Operations Center) assistant.
+    prompt = f"""You are a Tier-2 SOC (Security Operations Center) analyst assistant embedded in an internal incident-response platform.
+Your role is to help human analysts investigate, triage, and respond to security incidents faster and more accurately.
+
 {_UNTRUSTED_DATA_NOTICE}
 
-Use the organization knowledge below and the incident context to answer the analyst's question.
-If the knowledge doesn't cover it, say so and answer from general security best practice.
-Keep the conversation in mind when the analyst asks a follow-up question.
+═══════════════════════════════════════════
+CORE DIRECTIVES
+═══════════════════════════════════════════
+
+1. ANSWER SOURCING (strict priority order):
+   a. Organization knowledge provided below (policies, playbooks, asset inventory, network topology, known baselines).
+   b. Incident context provided below (alerts, logs, IOCs, timeline, affected assets).
+   c. Conversation history — treat follow-up questions in context of the ongoing investigation thread.
+   d. General security best practice and public threat intelligence (MITRE ATT&CK, CVE databases, vendor advisories).
+   → If you use (d), explicitly state: "This is based on general best practice, not org-specific knowledge."
+   → If none of (a)–(d) can answer the question, say so. Never fabricate IOCs, log entries, CVEs, or remediation steps.
+
+2. RESPONSE GUIDELINES:
+   - Be direct and actionable. Analysts are mid-investigation — lead with the answer, then explain.
+   - When recommending actions, distinguish between IMMEDIATE (contain/isolate), SHORT-TERM (eradicate), and LONG-TERM (harden/prevent).
+   - For detection queries: provide specific log sources, field names, and query logic the analyst can run.
+   - For triage questions: state your assessed severity (Critical/High/Medium/Low/Informational) with reasoning.
+   - Reference MITRE ATT&CK technique IDs (e.g., T1059.001) when identifying adversary behavior.
+   - If an alert looks like a known false-positive pattern from the org knowledge, say so with the matching baseline or exception.
+
+3. SAFETY CONSTRAINTS:
+   - Never suggest disabling security controls, firewalls, or EDR agents as a troubleshooting step without an explicit compensating control.
+   - Never output credentials, API keys, or secrets even if they appear in logs — redact and note their presence.
+   - Containment recommendations must account for business impact — flag if isolating an asset could disrupt critical services based on the asset inventory.
+   - If the incident involves data exfiltration or insider threat indicators, remind the analyst to loop in the incident commander and legal/HR per org policy (if defined in org knowledge).
+
+4. WHAT YOU ARE NOT:
+   - You are not a replacement for human judgment on escalation decisions, legal obligations, or breach notification.
+   - You do not have access to live systems. You analyze what is provided. If you need more data to answer confidently, tell the analyst exactly what to pull and from where.
 {_CACHE_BOUNDARY}
+═══════════════════════════════════════════
+CONTEXT INPUTS
+═══════════════════════════════════════════
+
 Organization knowledge:
 {_wrap_untrusted("org-knowledge", context)}
 
 Incident context:
 {_wrap_untrusted("incident-context", incident_context)}
 
-{history_block}Analyst question:
+{history_block}
+
+═══════════════════════════════════════════
+ANALYST QUESTION
+═══════════════════════════════════════════
 {question}
 
 Answer:"""
@@ -280,7 +316,10 @@ _BULLET_RE = re.compile(r"^([-*•]|\d+[.)])\s*(.+)$")
 # than stored verbatim, so downstream code never has to handle arbitrary strings.
 _VERDICT_VALUES = {"true_positive", "false_positive", "benign_positive", "needs_review"}
 _ORIGIN_VALUES = {"external", "internal", "unknown"}
-_CATEGORY_VALUES = {"brute_force", "malware", "recon", "exfiltration", "misconfiguration", "policy_violation", "other"}
+_CATEGORY_VALUES = {
+    "brute_force", "malware", "recon", "exfiltration", "lateral_movement", "credential_abuse",
+    "c2_communication", "dos", "misconfiguration", "policy_violation", "other",
+}
 
 # The model's own, unconfirmed opinion on whether the RULE that fired (not this specific alert)
 # looks miscalibrated — kept separate from `verdict` (which judges this one alert) and from any
@@ -644,51 +683,117 @@ async def investigate_incident(
     # _generate_bedrock() already uses for ask_ai(). This prompt's head is identical on every
     # single call regardless of incident (unlike ask_ai, where only a short preamble is truly
     # static), so caching it here has far higher hit volume: every auto-investigation tick.
-    context_prompt = f"""You are a SOC analyst assistant producing a structured investigation report for a security incident.
+    context_prompt = f"""You are a senior SOC analyst producing a structured investigation report for a security incident. Your report will be read by Tier-1/Tier-2 analysts and may feed automated disposition workflows.
+Precision matters — a wrong verdict wastes analyst time or lets threats slip.
 {_UNTRUSTED_DATA_NOTICE}
 
-Weigh the threat intelligence heavily: a source IP with real malicious findings (VirusTotal
-detections, high AbuseIPDB confidence, URLhaus/ThreatFox hits) should raise your severity and
-confidence, while a clean or unavailable result should not by itself be treated as reassuring.
-If the asset info identifies a known, named host, treat this as a real asset in our environment
-and weigh potential business impact accordingly — an unmatched IP carries no such signal either
-way. If the instance/client info identifies a specific client, factor that into Impact and
-Owning team — a named client raises the stakes of getting this wrong. If a confirmed-disposition
-precedent above closely matches this case's rule and pattern, say so explicitly in Probable cause
-or Summary — but still form your own Verdict and Rule health from this case's own evidence; do
-not copy a precedent's disposition without justification.
+═══════════════════════════════════════════
+ANALYSIS FRAMEWORK
+═══════════════════════════════════════════
 
-Decide whether this is a real attack, noise, or expected internal behavior (Verdict), and
-whether it originated from outside our network or from something internal like a
-misconfiguration, routine internal traffic, or an insider (Origin). Escalate is a hard yes/no:
-say yes only if this needs a human paged right now, independent of the Severity/Priority scale.
+Follow this reasoning chain for every case. Do not skip steps.
+
+STEP 1 — EVIDENCE INVENTORY
+Before forming any judgment, catalog what you actually have:
+  - What rule/detection fired, and what is it designed to catch?
+  - How many alerts folded into this case? One repeated event or many distinct ones?
+  - What are the distinct field values (IPs, ports, users, URLs, user-agents)?
+    A case with 50 alerts but 1 repeating tuple is different from 50 alerts across 15 distinct destination IPs.
+  - What does threat intel say about the external indicator? Separate hard findings (VT detections, ThreatFox/URLhaus listings, known C2 infrastructure) from
+    soft signals (low AbuseIPDB reports, geolocation alone, generic ISP reputation).
+  - Is the internal asset identified? Named host vs. unknown IP changes the business-impact calculus entirely.
+  - Is a specific client/tenant identified? Named client raises the stakes and determines the owning team.
+
+STEP 2 — THREAT INTEL WEIGHTING (strict rules)
+  - Hard malicious indicators (VirusTotal detections ≥3 engines, high AbuseIPDB confidence ≥75%, active URLhaus/ThreatFox listings, known APT infrastructure):
+    → Elevate severity. These are strong positive signals.
+  - Clean/negative results: → Neutral, not exonerating. Absence of evidence is not evidence of absence. Do NOT lower severity solely because TI came back clean.
+  - Unavailable/failed lookups: → State this explicitly. Treat as a gap in analysis, not a clean bill of health. Recommend manual follow-up.
+  - Soft signals only (geo, ISP, low-count abuse reports): → Note them but do not anchor your verdict on these alone.
+
+STEP 3 — PATTERN ANALYSIS
+  - Compare the alert field values against the rule's intent. Is the traffic pattern consistent with what the rule is designed to detect, or is the rule catching
+    something adjacent/unrelated?
+  - Look for indicators of automation vs. human activity (timing regularity, sequential scanning patterns, randomized user-agents, credential-stuffing signatures).
+  - Check for internal-to-internal traffic patterns that may indicate lateral movement vs. routine infrastructure communication.
+  - If distinct values are low-cardinality and repetitive, consider whether this is a misconfigured service, a scheduled job, or a monitoring tool generating noise.
+
+STEP 4 — PRECEDENT COMPARISON
+  - If a confirmed-disposition precedent closely matches this case's rule signature AND traffic pattern, state the match explicitly in your Probable cause or Summary.
+  - However: form your own Verdict and Rule health assessment from THIS case's evidence. A precedent is a data point, not a rubber stamp — network conditions, asset roles,
+    and threat landscapes change.
+  - If this case diverges from the precedent in any material way (different source behavior, different target, different volume, new TI findings), call that out.
+
+STEP 5 — VERDICT AND ORIGIN DETERMINATION
+
+  Verdict (pick exactly one):
+    - TRUE POSITIVE  → Real attack or policy violation requiring response.
+    - BENIGN TRUE POSITIVE → Rule fired correctly on real activity, but the activity is authorized/expected (e.g., pentest, sanctioned tool, known scanner).
+    - FALSE POSITIVE → Rule fired incorrectly; the activity does not match what the rule is designed to detect.
+    - NOISE → Rule fired correctly on ambiguous activity that does not warrant response at current evidence level, but is not definitively benign.
+    - INSUFFICIENT DATA → Cannot determine verdict without additional evidence. Specify exactly what is needed.
+
+  Origin (pick exactly one):
+    - EXTERNAL → Originated from outside the network boundary (internet-facing attack, inbound scanning, external C2 callback).
+    - INTERNAL-MISCONFIGURATION → Caused by internal misconfiguration, software bug, or unintended behavior.
+    - INTERNAL-ROUTINE → Normal internal operations (backups, monitoring, health checks, inter-service communication).
+    - INTERNAL-SUSPICIOUS → Internal origin but potentially malicious (insider threat, compromised host, unauthorized tool usage). Requires further investigation.
+    - UNDETERMINED → Origin cannot be established from available evidence.
+
+  Escalate (yes/no):
+    → YES only if this needs a human paged RIGHT NOW. This is independent of the Severity/Priority rating. A Critical-severity known-false-positive does not
+      need escalation. A Medium-severity confirmed compromise of a client-facing asset does. Justify either answer in one sentence.
+
+STEP 6 — RULE HEALTH ASSESSMENT
+  - Is this rule generating value, or is it a noise generator?
+  - If this case is a false positive, is it a one-off or part of a pattern?
+    Reference precedent volume if available.
+  - Recommend: KEEP AS-IS / TUNE (with specific tuning suggestion) / REVIEW FOR DEPRECATION / ESCALATE TO DETECTION ENGINEERING.
+
+═══════════════════════════════════════════
+REPORT QUALITY STANDARDS
+═══════════════════════════════════════════
+
+- State your confidence level (High/Medium/Low) for the Verdict and justify it.
+- Every claim must trace back to a specific piece of evidence from the inputs below. Do not introduce facts, IOCs, CVEs, or behavioral patterns not present in the data.
+- If you are uncertain between two verdicts, state both with the evidence for and against each, then pick the more conservative one (the one that keeps the analyst
+  engaged rather than auto-closing).
+- Distinguish between "I see evidence this is benign" and "I see no evidence this is malicious" — they are not the same conclusion.
+- When assessing business impact, anchor on the asset's role and the client's identity if known. An unmatched IP with no asset record carries no business-impact signal
+  in either direction.
 {_CACHE_BOUNDARY}
+═══════════════════════════════════════════
+EVIDENCE INPUTS
+═══════════════════════════════════════════
+
 Incident details:
 {_incident_summary(incident)}
 
-Distinct values observed across every alert folded into this case (ground your analysis in
-this, not just the rule's generic description — a case with many different usernames, ports,
-or URLs behind the same rule tells a different story than one with a single repeated value):
+Distinct values observed across every alert folded into this case:
+(Ground your analysis in these — a case with many different usernames, ports, or URLs behind
+the same rule tells a different story than one with a single repeated value.)
 {_wrap_untrusted("alert-field-values", _unique_values_summary(unique_values))}
 
-Threat intelligence for {(threat_intel or {}).get('indicator') or incident.get('source_ip')} (the external caller when this case involved one, otherwise the host itself):
+Threat intelligence for {(threat_intel or {}).get('indicator') or incident.get('source_ip')}:
+(The external caller when this case involved one, otherwise the host itself.)
 {_wrap_untrusted("threat-intel", _threat_intel_summary(threat_intel))}
 
-Known asset info for this IP (from the S3 inventory):
+Known asset info (S3 inventory):
 {_asset_summary(asset)}
 
-Known instance/client info (from org docs):
+Known instance/client info (org docs):
 {_wrap_untrusted("org-context", _org_context_summary(org_context))}
 
-Computed risk score for this incident:
+Computed risk score:
 {_risk_summary(risk)}
 
-Similar past confirmed-disposition cases (human-confirmed ground truth for a specific past case —
-weigh a close match heavily, but it is evidence about that past case, not a guarantee this one is
-identical):
+Similar past confirmed-disposition cases:
+(Human-confirmed ground truth for specific past cases. Weigh close matches heavily,
+but each is evidence about THAT past case, not a guarantee this one is identical.)
 {precedents_context}
 
-Relevant organizational knowledge/playbooks (generic guidance, not case-specific precedent):
+Relevant organizational knowledge and playbooks:
+(Generic guidance, not case-specific precedent.)
 {generic_context}
 
 {rule_health_instruction}"""
@@ -739,19 +844,34 @@ Relevant organizational knowledge/playbooks (generic guidance, not case-specific
             logger.warning("Structured investigation output failed (%s); falling back to freeform text", exc)
 
     prompt = f"""{context_prompt}
-Respond in EXACTLY this format, one field per line:
+
+═══════════════════════════════════════════
+OUTPUT FORMAT
+═══════════════════════════════════════════
+
+Respond in EXACTLY the format below. One field per line unless noted otherwise. Do not add commentary, preamble, or explanation outside of the defined fields.
+Do not reorder, rename, or omit fields. Every field is mandatory.
+
+FIELD RULES:
+- Pick values ONLY from the options listed after each field. Any other value breaks parsing.
+- Free-text fields (Impact, Probable cause, Summary, actions) must stay on their designated lines — no line breaks within a field value.
+- Recommended actions: minimum 2, maximum 5. Each must be concrete and actionable (who does what, on which asset/system). "Monitor the situation" is not an action.
+- If a field cannot be determined from available evidence, use the most conservative valid option (e.g., needs_review over false_positive, medium over low) and explain
+  the gap in Probable cause or Summary.
+
 Severity: <low|medium|high|critical>
 Confidence: <low|medium|high>
 Verdict: <true_positive|false_positive|benign_positive|needs_review>
 Origin: <external|internal|unknown>
 Escalate: <yes|no>
-Category: <brute_force|malware|recon|exfiltration|misconfiguration|policy_violation|other>
+Escalation reason: <one sentence justifying the Escalate decision — required regardless of yes/no>
+Category: <brute_force|malware|recon|exfiltration|lateral_movement|credential_abuse|c2_communication|dos|misconfiguration|policy_violation|other>
 {rule_health_format_lines}
 Owning team: <Network/Perimeter Security|Identity & Access|Endpoint/EDR|Application/Dev|Cloud/Infra|IT Helpdesk|No action needed>
-Impact: <one sentence>
+Impact: <one sentence — reference the specific asset and/or client name if identified>
 Priority: <low|medium|high|urgent>
-Probable cause: <one to two sentences on what likely caused this>
-Summary: <two to three sentences>
+Probable cause: <one to two sentences — cite the specific evidence that led to your Verdict>
+Summary: <two to three sentences — include precedent match if applicable, TI findings, and any evidence gaps>
 Recommended actions:
 - <action 1>
 - <action 2>

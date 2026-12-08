@@ -57,7 +57,7 @@ def test_rule_health_stage_prompt_includes_the_precedents_block(monkeypatch):
     asyncio.run(investigation_pipeline._run_rule_health_stage(INCIDENT, digest))
 
     assert "[Confirmed true_positive precedent] prior case" in captured["prompt"]
-    assert "Wazuh detection RULE" in captured["prompt"]
+    assert "Wazuh detection rule" in captured["prompt"]
 
 
 # ---- _run_verdict_stage ----
@@ -101,7 +101,7 @@ def test_run_calls_both_stages_and_merges_rule_health_into_the_final_result(monk
 
     async def fake_generate(prompt, model=None):
         calls.append(prompt)
-        if "Wazuh detection RULE is well" in prompt:
+        if "Wazuh detection rule is well" in prompt:
             return {"text": "Rule health: appears_sound\nRule health reasoning: fine\n", "model_used": "m", "prompt_tokens": 10, "completion_tokens": 5}
         return {"text": "Severity: high\nSummary: bad\nRecommended actions:\n- x\n", "model_used": "m", "prompt_tokens": 20, "completion_tokens": 8}
 
@@ -149,7 +149,7 @@ def test_run_threads_an_explicit_model_override_into_both_stages(monkeypatch):
 
     async def fake_generate(prompt, model=None):
         seen_models.append(model)
-        if "Wazuh detection RULE is well" in prompt:
+        if "Wazuh detection rule is well" in prompt:
             return {"text": "Rule health: appears_sound\nRule health reasoning: fine\n", "model_used": model or "m", "prompt_tokens": 1, "completion_tokens": 1}
         return {"text": "Severity: low\nSummary: ok\nRecommended actions:\n- x\n", "model_used": model or "m", "prompt_tokens": 1, "completion_tokens": 1}
 
