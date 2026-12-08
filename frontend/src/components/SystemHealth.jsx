@@ -10,6 +10,7 @@ import {
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
 import { SkeletonCard } from './Skeleton.jsx'
+import { renderAnswer } from '../lib/markdownish.jsx'
 
 // Status palette per the design system's fixed status roles (never themed,
 // always paired with an icon + label so color never carries meaning alone).
@@ -170,7 +171,7 @@ function DiagnosePanel() {
         {loading ? 'Diagnosing...' : 'Diagnose with AI'}
       </button>
       {suggestion && (
-        <p className="muted" style={{ marginTop: 12, whiteSpace: 'pre-wrap' }}>{suggestion}</p>
+        <div className="muted" style={{ marginTop: 12 }}>{renderAnswer(suggestion)}</div>
       )}
     </div>
   )
