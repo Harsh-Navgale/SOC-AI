@@ -1,6 +1,7 @@
+import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.wazuh_client import fetch_recent_alerts
@@ -160,12 +161,16 @@ async def enrich_new_cases():
 
 async def auto_investigate_cases():
     """Every case the correlator produces gets an AI investigation automatically — no manual
-    click required. Processed one at a time (APScheduler's default max_instances=1 already
-    prevents this job from overlapping itself, so a slow generation just delays the next tick
-    rather than running two investigations at once): firing off dozens of simultaneous
-    generations for a big bulk upload would hit Bedrock rate limits and multiply cost without
-    finishing any sooner. A case is left un-investigated (not marked/skipped) on failure,
-    so it's naturally retried on a later tick rather than silently dropped forever.
+    click required. Claims up to pipeline_settings.get_auto_investigate_concurrency() cases per
+    tick (default 1 — today's exact serial behavior) and runs them concurrently: APScheduler's
+    default max_instances=1 still prevents this job from overlapping *itself* across ticks, but
+    at concurrency > 1 multiple cases are in flight within the same tick. Each case is claimed
+    atomically (investigating_since set) before its investigation starts, so two concurrently
+    running slots can never pick the same case. A case that fails, or whose slot crashes, has
+    investigating_since cleared again so it's naturally retried on a later tick rather than
+    silently dropped forever — going above the default trades faster backlog drain for more
+    simultaneous Bedrock calls (higher burst cost, more risk of hitting an account rate limit),
+    so it's opt-in via that setting, not a default-on change.
     """
     if not auto_investigate_enabled:
         return
@@ -186,18 +191,46 @@ async def auto_investigate_cases():
             return
         _budget_notified = False
 
-    # Higher priority first (an analyst can bump a case to the front of the queue via the AI
-    # Queue panel); first_seen ascending breaks ties so same-priority cases still queue oldest
-    # first, same as before priority existed. "enrichment" must already exist — enrich_new_cases
-    # runs first and is what actually makes threat_intel/org_context below reads instead of
-    # live lookups; a case that hasn't been enriched yet just waits for its turn there.
-    case = await incidents.find_one(
-        {"investigation": {"$exists": False}, "enrichment": {"$exists": True}},
-        sort=[("priority", -1), ("first_seen", 1)],
-    )
-    if not case:
+    concurrency = max(1, await pipeline_settings.get_auto_investigate_concurrency())
+    # A claim older than this is treated as abandoned, not in-progress — the process that made
+    # it could have been killed (this deployment has already hit an unexpected OOM/disk-full
+    # container restart once) with no chance to run the except block that clears it. 10 minutes
+    # is far longer than any real investigate_incident() call, even a slow/retried one, so a
+    # still-running slot is never mistaken for abandoned.
+    stale_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    cases = []
+    for _ in range(concurrency):
+        # Higher priority first (an analyst can bump a case to the front of the queue via the
+        # AI Queue panel); first_seen ascending breaks ties so same-priority cases still queue
+        # oldest first, same as before priority existed. "enrichment" must already exist —
+        # enrich_new_cases runs first and is what actually makes threat_intel/org_context reads
+        # instead of live lookups; a case that hasn't been enriched yet just waits its turn
+        # there. find_one_and_update claims the case (investigating_since) atomically in the
+        # same round-trip it's selected, so looping this for concurrency > 1 can never hand the
+        # same case to two concurrently running slots.
+        case = await incidents.find_one_and_update(
+            {
+                "investigation": {"$exists": False},
+                "enrichment": {"$exists": True},
+                "$or": [
+                    {"investigating_since": {"$exists": False}},
+                    {"investigating_since": {"$lt": stale_cutoff}},
+                ],
+            },
+            {"$set": {"investigating_since": datetime.now(timezone.utc).isoformat()}},
+            sort=[("priority", -1), ("first_seen", 1)],
+        )
+        if not case:
+            break
+        cases.append(case)
+
+    if not cases:
         return
 
+    await asyncio.gather(*(_investigate_one_case(case) for case in cases))
+
+
+async def _investigate_one_case(case: dict) -> None:
     incident_id = case["_id"]
     logger.debug("auto_investigate_cases: picked case=%s priority=%s first_seen=%s", incident_id, case.get("priority", 0), case.get("first_seen"))
 
@@ -226,6 +259,7 @@ async def auto_investigate_cases():
         logger.exception("Auto-investigation failed for case %s; will retry next cycle", incident_id)
         debug_state.record_error("auto_investigate_cases", f"case {incident_id}: {exc}")
         await alerting.record_failure("auto_investigate_cases", str(exc))
+        await incidents.update_one({"_id": incident_id}, {"$unset": {"investigating_since": ""}})
         return
 
     await alerting.record_success("auto_investigate_cases")
@@ -233,7 +267,10 @@ async def auto_investigate_cases():
         "investigate", report.get("model_used", ""), report.get("prompt_tokens", 0),
         report.get("completion_tokens", 0), parse_ok=report.get("parse_ok"),
     )
-    await incidents.update_one({"_id": incident_id}, {"$set": {"investigation": report}})
+    await incidents.update_one(
+        {"_id": incident_id},
+        {"$set": {"investigation": report}, "$unset": {"investigating_since": ""}},
+    )
     await ws_manager.broadcast({"type": "incidents_changed"})
     logger.info("Auto-investigated case %s", incident_id)
 

@@ -304,6 +304,10 @@ export const getMonthlyBudgetCapSetting = () => request('/settings/monthly-budge
 export const setMonthlyBudgetCapSetting = (amount) =>
   request('/settings/monthly-budget-cap', { method: 'POST', body: JSON.stringify({ amount }) })
 
+export const getAutoInvestigateConcurrencySetting = () => request('/settings/auto-investigate-concurrency')
+export const setAutoInvestigateConcurrencySetting = (concurrency) =>
+  request('/settings/auto-investigate-concurrency', { method: 'POST', body: JSON.stringify({ concurrency }) })
+
 export const runEval = (sampleSize) => request('/eval/run', { method: 'POST', body: JSON.stringify({ sample_size: sampleSize }) })
 export const getLatestEvalReport = () => request('/eval/latest')
 

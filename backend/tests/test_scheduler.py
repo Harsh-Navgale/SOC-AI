@@ -1,5 +1,6 @@
 import asyncio
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from mongomock_motor import AsyncMongoMockClient
@@ -647,3 +648,96 @@ def test_case_aging_ignores_closed_cases(scheduler_db, monkeypatch):
 
     updated = asyncio.run(scheduler_db["incidents"].find_one({"_id": "case-1"}))
     assert "aging_notified" not in updated
+
+
+def test_auto_investigate_runs_multiple_cases_per_tick_when_concurrency_raised(scheduler_db, monkeypatch):
+    asyncio.run(pipeline_settings.set_auto_investigate_concurrency(3))
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident("case-1", first_seen=1)))
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident("case-2", first_seen=2)))
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident("case-3", first_seen=3)))
+
+    investigated = []
+
+    async def fake_investigate_incident(incident, threat_intel=None, asset=None, risk=None, unique_values=None, org_context=None):
+        investigated.append(incident["_id"])
+        return {"raw": "ok"}
+
+    monkeypatch.setattr(scheduler_module, "investigate_incident", fake_investigate_incident)
+
+    asyncio.run(scheduler_module.auto_investigate_cases())
+
+    assert sorted(investigated) == ["case-1", "case-2", "case-3"]
+
+
+def test_auto_investigate_never_double_claims_a_case_at_higher_concurrency(scheduler_db, monkeypatch):
+    # Only one case exists but concurrency asks for 3 slots — the second and third
+    # find_one_and_update calls must come back empty instead of re-claiming case-1.
+    asyncio.run(pipeline_settings.set_auto_investigate_concurrency(3))
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident("case-1", first_seen=1)))
+
+    investigated = []
+
+    async def fake_investigate_incident(incident, threat_intel=None, asset=None, risk=None, unique_values=None, org_context=None):
+        investigated.append(incident["_id"])
+        return {"raw": "ok"}
+
+    monkeypatch.setattr(scheduler_module, "investigate_incident", fake_investigate_incident)
+
+    asyncio.run(scheduler_module.auto_investigate_cases())
+
+    assert investigated == ["case-1"]
+
+
+def test_auto_investigate_skips_a_case_already_claimed_by_another_slot(scheduler_db, monkeypatch):
+    # Simulates a claim made moments ago (e.g. by a concurrent slot still mid-investigation) —
+    # must not be picked up again.
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident(
+        "case-in-flight", first_seen=1,
+        investigating_since=datetime.now(timezone.utc).isoformat(),
+    )))
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("a freshly-claimed case must not be re-investigated")
+
+    monkeypatch.setattr(scheduler_module, "investigate_incident", fail_if_called)
+
+    asyncio.run(scheduler_module.auto_investigate_cases())  # must not raise
+
+
+def test_auto_investigate_reclaims_a_stale_claim_after_a_crash(scheduler_db, monkeypatch):
+    # A claim older than 10 minutes with no investigation result is treated as abandoned —
+    # the process that made it could have been killed before clearing investigating_since.
+    stale_claim = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident(
+        "case-abandoned", first_seen=1, investigating_since=stale_claim,
+    )))
+
+    captured = {}
+
+    async def fake_investigate_incident(incident, threat_intel=None, asset=None, risk=None, unique_values=None, org_context=None):
+        captured["incident_id"] = incident["_id"]
+        return {"raw": "ok"}
+
+    monkeypatch.setattr(scheduler_module, "investigate_incident", fake_investigate_incident)
+
+    asyncio.run(scheduler_module.auto_investigate_cases())
+
+    assert captured["incident_id"] == "case-abandoned"
+    updated = asyncio.run(scheduler_db["incidents"].find_one({"_id": "case-abandoned"}))
+    assert updated["investigation"] == {"raw": "ok"}
+
+
+def test_auto_investigate_clears_the_claim_on_failure_at_higher_concurrency(scheduler_db, monkeypatch):
+    asyncio.run(pipeline_settings.set_auto_investigate_concurrency(2))
+    asyncio.run(scheduler_db["incidents"].insert_one(_incident("case-fails", first_seen=1)))
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("bedrock hiccup")
+
+    monkeypatch.setattr(scheduler_module, "investigate_incident", boom)
+
+    asyncio.run(scheduler_module.auto_investigate_cases())  # must not raise
+
+    updated = asyncio.run(scheduler_db["incidents"].find_one({"_id": "case-fails"}))
+    assert "investigation" not in updated
+    assert "investigating_since" not in updated  # cleared, so a later tick can retry it

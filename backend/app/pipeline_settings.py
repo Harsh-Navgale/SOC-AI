@@ -102,6 +102,22 @@ async def set_monthly_budget_cap(amount: float | None) -> None:
     await system_settings.update_one({"_id": _MONTHLY_BUDGET_CAP_ID}, {"$set": {"amount": amount}}, upsert=True)
 
 
+# How many auto-investigations scheduler.py's auto_investigate_cases runs concurrently per
+# tick. Defaults to 1 — today's exact serial behavior — since going higher trades faster
+# backlog drain for more simultaneous Bedrock calls (higher burst cost, more risk of hitting
+# an account rate limit); this is an opt-in speed-up, not a default-on change.
+_AUTO_INVESTIGATE_CONCURRENCY_ID = "auto_investigate_concurrency"
+
+
+async def get_auto_investigate_concurrency() -> int:
+    doc = await system_settings.find_one({"_id": _AUTO_INVESTIGATE_CONCURRENCY_ID})
+    return doc.get("value", 1) if doc else 1
+
+
+async def set_auto_investigate_concurrency(value: int) -> None:
+    await system_settings.update_one({"_id": _AUTO_INVESTIGATE_CONCURRENCY_ID}, {"$set": {"value": value}}, upsert=True)
+
+
 # The model investigate_incident() routes a mechanically-simple case to instead of the admin
 # default (rag.py: a vulnerability/CVE-match alert, or one with a close confirmed-disposition
 # precedent for its rule) — None means no routing, every case uses the default model, same as

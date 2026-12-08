@@ -8,6 +8,7 @@ import {
   getStructuredOutputSetting, setStructuredOutputSetting,
   getCheapAiModelSetting, setCheapAiModelSetting,
   getMonthlyBudgetCapSetting, setMonthlyBudgetCapSetting, getDebugDiagnostics,
+  getAutoInvestigateConcurrencySetting, setAutoInvestigateConcurrencySetting,
   listConversations, getConversation, renameConversation, deleteConversation,
   getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs,
 } from '../api.js'
@@ -212,6 +213,8 @@ function BedrockSettingsCard({ models }) {
   const [savingCheapModel, setSavingCheapModel] = useState(false)
   const [budgetCap, setBudgetCapState] = useState('')
   const [savingBudgetCap, setSavingBudgetCap] = useState(false)
+  const [concurrency, setConcurrencyState] = useState(1)
+  const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [monthToDateCost, setMonthToDateCost] = useState(null)
   const { showToast } = useToast()
 
@@ -225,6 +228,7 @@ function BedrockSettingsCard({ models }) {
     getStructuredOutputSetting().then((r) => setStructuredOutputEnabledState(r.enabled)).catch(() => {})
     getCheapAiModelSetting().then((r) => setCheapModelState(r.model_id || '')).catch(() => {})
     getMonthlyBudgetCapSetting().then((r) => setBudgetCapState(r.amount ?? '')).catch(() => {})
+    getAutoInvestigateConcurrencySetting().then((r) => setConcurrencyState(r.concurrency ?? 1)).catch(() => {})
     getDebugDiagnostics().then((r) => setMonthToDateCost(r.ai_usage?.month_to_date_cost ?? null)).catch(() => {})
   }
 
@@ -329,6 +333,20 @@ function BedrockSettingsCard({ models }) {
       showToast(err.message)
     } finally {
       setSavingBudgetCap(false)
+    }
+  }
+
+  const handleConcurrencyChange = async (e) => {
+    const value = Number(e.target.value)
+    setConcurrencyState(value)
+    setSavingConcurrency(true)
+    try {
+      const r = await setAutoInvestigateConcurrencySetting(value)
+      showToast(`Auto-investigation concurrency set to ${r.concurrency}.`, 'success')
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setSavingConcurrency(false)
     }
   }
 
@@ -444,6 +462,18 @@ function BedrockSettingsCard({ models }) {
             </span>
           )}
         </div>
+      </div>
+      <div className="card" style={{ maxWidth: 560 }}>
+        <h3 style={{ margin: '0 0 10px' }}>Auto-investigation concurrency</h3>
+        <p className="muted" style={{ marginTop: 0, fontSize: 12, lineHeight: 1.6 }}>
+          How many cases the AI Queue investigates at once per tick. Default of 1 is today's
+          serial behavior; raising it drains a backlog faster at the cost of more simultaneous
+          Bedrock calls — higher burst spend, more risk of hitting an account rate limit.
+        </p>
+        <input
+          type="number" min="1" max="10" step="1" value={concurrency}
+          onChange={handleConcurrencyChange} disabled={savingConcurrency} style={{ width: 80 }}
+        />
       </div>
       {status?.configured ? (
         <div className="card" style={{ maxWidth: 560 }}>
