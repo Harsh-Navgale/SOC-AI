@@ -198,11 +198,20 @@ export default function SystemHealth() {
   }
 
   return (
-    <div className="health-grid content-fade-in">
-      {isAdmin && PIPELINE_STAGES.map((stage) => <PipelineStageCard key={stage.title} stage={stage} />)}
+    <div className="content-fade-in">
+      {isAdmin && (
+        <section className="health-section">
+          <h3>Pipeline Controls</h3>
+          <div className="health-grid">
+            {PIPELINE_STAGES.map((stage) => <PipelineStageCard key={stage.title} stage={stage} />)}
+            <DiagnosePanel />
+          </div>
+        </section>
+      )}
 
-      {isAdmin && <DiagnosePanel />}
-
+      <section className="health-section">
+        <h3>Core Services</h3>
+        <div className="health-grid">
       <HealthCard title="Backend" data={health.backend}>
         <div className="stat-row">
           <Stat label="Uptime (s)" value={health.backend.uptime_seconds} />
@@ -230,61 +239,6 @@ export default function SystemHealth() {
           <Stat label="Last run (s ago)" value={health.correlator.seconds_since_last_run} />
           <Stat label="Alerts processed (total)" value={health.correlator.alerts_processed_total} />
         </div>
-      </HealthCard>
-
-      <HealthCard title="Wazuh Manager" data={health.wazuh_manager} style={{ gridColumn: 'span 2' }}>
-        <div className="stat-row">
-          <Stat label="Version" value={health.wazuh_manager.version} />
-          <Stat label="Agents active" value={health.wazuh_manager.agents?.active} />
-          <Stat label="Agents disconnected" value={health.wazuh_manager.agents?.disconnected} />
-          <Stat label="Agents total" value={health.wazuh_manager.agents?.total} />
-          <Stat label="Alerts (this hour)" value={health.wazuh_manager.current_hour?.total_alerts} />
-          <Stat label="Events (this hour)" value={health.wazuh_manager.current_hour?.events} />
-          <Stat label="Daemons running" value={health.wazuh_manager.daemons?.running?.length} />
-        </div>
-        {health.wazuh_manager.daemons?.stopped?.length > 0 && (
-          <p className="muted" style={{ marginTop: 8, fontSize: 12 }}>
-            Stopped: {health.wazuh_manager.daemons.stopped.join(', ')}
-          </p>
-        )}
-        {health.wazuh_manager.nodes?.map((node) => (
-          <div key={node.name} style={{ marginTop: 12 }}>
-            <p className="muted" style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 600 }}>
-              Node: {node.name} &mdash; {node.type || 'unknown role'}
-            </p>
-            <div className="stat-row">
-              <Stat label="Version" value={node.version} />
-              <Stat label="Sync status" value={node.status} />
-              <Stat label="Last keep-alive" value={node.last_keep_alive} />
-            </div>
-          </div>
-        ))}
-      </HealthCard>
-
-      <HealthCard title="Wazuh Indexer" data={health.wazuh_indexer} style={{ gridColumn: 'span 2' }}>
-        <div className="stat-row">
-          <Stat label="Cluster" value={health.wazuh_indexer.cluster_name} />
-          <Stat label="Active shards" value={health.wazuh_indexer.active_shards} />
-          <Stat label="Alert indices" value={health.wazuh_indexer.alert_index_count} />
-          <Stat label="Alert storage (MB)" value={health.wazuh_indexer.alert_storage_mb} />
-        </div>
-        {health.wazuh_indexer.nodes?.map((node) => (
-          <div key={node.name} style={{ marginTop: 12 }}>
-            <p className="muted" style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 600 }}>
-              Node: {node.name} &mdash; real host disk usage, not just alert storage above
-            </p>
-            <div className="stat-row">
-              <Stat label="Disk total (GB)" value={node.disk_total_gb} />
-              <Stat label="Disk used (GB)" value={node.disk_used_gb} />
-              <Stat label="Disk avail (GB)" value={node.disk_avail_gb} />
-              <Stat label="Disk used %" value={node.disk_used_percent} />
-              <Stat label="Heap %" value={node.heap_percent} />
-              <Stat label="RAM %" value={node.ram_percent} />
-              <Stat label="CPU %" value={node.cpu_percent} />
-              {node.load_1m != null && <Stat label="Load (1m)" value={node.load_1m} />}
-            </div>
-          </div>
-        ))}
       </HealthCard>
 
       <HealthCard title="Bedrock" data={{ ...health.bedrock, status: health.bedrock.configured ? 'ok' : 'not_configured' }}>
@@ -328,6 +282,77 @@ export default function SystemHealth() {
           ))
         )}
       </HealthCard>
+        </div>
+      </section>
+
+      <section className="health-section">
+        <h3>Wazuh Infrastructure</h3>
+        <div className="health-grid">
+          <HealthCard title="Wazuh Manager" data={health.wazuh_manager}>
+            <div className="stat-row">
+              <Stat label="Version" value={health.wazuh_manager.version} />
+              <Stat label="Agents active" value={health.wazuh_manager.agents?.active} />
+              <Stat label="Agents disconnected" value={health.wazuh_manager.agents?.disconnected} />
+              <Stat label="Agents total" value={health.wazuh_manager.agents?.total} />
+              <Stat label="Alerts (this hour)" value={health.wazuh_manager.current_hour?.total_alerts} />
+              <Stat label="Events (this hour)" value={health.wazuh_manager.current_hour?.events} />
+              <Stat label="Daemons running" value={health.wazuh_manager.daemons?.running?.length} />
+            </div>
+            {health.wazuh_manager.daemons?.stopped?.length > 0 && (
+              <p className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                Stopped: {health.wazuh_manager.daemons.stopped.join(', ')}
+              </p>
+            )}
+            {health.wazuh_manager.nodes?.length > 0 && (
+              <div className="node-row">
+                {health.wazuh_manager.nodes.map((node) => (
+                  <div key={node.name} className="node-card">
+                    <p className="node-card-title">{node.name} &mdash; {node.type || 'unknown role'}</p>
+                    <div className="stat-row">
+                      <Stat label="Version" value={node.version} />
+                      <Stat label="Sync status" value={node.status} />
+                      <Stat label="Last keep-alive" value={node.last_keep_alive} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </HealthCard>
+
+          <HealthCard title="Wazuh Indexer" data={health.wazuh_indexer}>
+            <div className="stat-row">
+              <Stat label="Cluster" value={health.wazuh_indexer.cluster_name} />
+              <Stat label="Active shards" value={health.wazuh_indexer.active_shards} />
+              <Stat label="Alert indices" value={health.wazuh_indexer.alert_index_count} />
+              <Stat label="Alert storage (MB)" value={health.wazuh_indexer.alert_storage_mb} />
+            </div>
+            {health.wazuh_indexer.nodes?.length > 0 && (
+              <>
+                <p className="muted" style={{ marginTop: 10, fontSize: 12 }}>
+                  Per-node stats below are real host disk usage, not just alert storage above.
+                </p>
+                <div className="node-row">
+                {health.wazuh_indexer.nodes.map((node) => (
+                  <div key={node.name} className="node-card">
+                    <p className="node-card-title">{node.name}</p>
+                    <div className="stat-row">
+                      <Stat label="Disk total (GB)" value={node.disk_total_gb} />
+                      <Stat label="Disk used (GB)" value={node.disk_used_gb} />
+                      <Stat label="Disk avail (GB)" value={node.disk_avail_gb} />
+                      <Stat label="Disk used %" value={node.disk_used_percent} />
+                      <Stat label="Heap %" value={node.heap_percent} />
+                      <Stat label="RAM %" value={node.ram_percent} />
+                      <Stat label="CPU %" value={node.cpu_percent} />
+                      {node.load_1m != null && <Stat label="Load (1m)" value={node.load_1m} />}
+                    </div>
+                  </div>
+                ))}
+                </div>
+              </>
+            )}
+          </HealthCard>
+        </div>
+      </section>
     </div>
   )
 }

@@ -631,6 +631,10 @@ button.ask:disabled { opacity: 0.6; cursor: default; }
 .health-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .health-card-header h3 { margin: 0; font-size: 13.5px; color: var(--text-secondary); font-weight: 600; border-left: none; padding-left: 0; }
 .health-error { word-break: break-word; }
+.health-section:first-child > h3 { margin-top: 0; }
+.node-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.node-card { background: var(--bg-surface-2); border-radius: 8px; padding: 10px 12px; flex: 1 1 220px; }
+.node-card-title { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em; }
 
 /* ---- Users / danger ---- */
 .danger-link { background: none; border: none; color: var(--critical); cursor: pointer; padding: 0; text-decoration: underline; font-size: 13px; }
