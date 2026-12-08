@@ -50,8 +50,28 @@ def test_upload_knowledge_docs_ingests_txt_and_md_and_rejects_other_extensions(c
     assert resp.status_code == 200
     results = resp.json()["results"]
     assert results[0] == {"filename": "notes.md", "ingested_chunks": 1}
-    assert results[1] == {"filename": "bad.pdf", "error": "Only .txt and .md files are supported"}
+    assert results[1] == {"filename": "bad.pdf", "error": "Only .txt, .md, and .csv files are supported"}
     fake_collection.upsert.assert_called_once()
+
+
+def test_upload_knowledge_docs_converts_csv_rows_to_one_labeled_paragraph_each(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+
+    token = _login(client)
+    csv_bytes = b"ip,client\n203.0.113.4,Acme Corp\n198.51.100.9,Example Ltd\n"
+    resp = client.post(
+        "/api/knowledge/upload",
+        headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("assets.csv", csv_bytes, "text/csv"))],
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["results"] == [{"filename": "assets.csv", "ingested_chunks": 1}]
+    document = fake_collection.upsert.call_args.kwargs["documents"][0]
+    assert "ip: 203.0.113.4 | client: Acme Corp" in document
+    assert "ip: 198.51.100.9 | client: Example Ltd" in document
 
 
 def test_chunk_text_merges_short_paragraphs_without_splitting_one_mid_sentence():

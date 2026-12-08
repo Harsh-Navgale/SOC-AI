@@ -564,8 +564,8 @@ function KnowledgeBaseCard() {
         </ul>
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
-        <input type="file" accept=".txt,.md" multiple onChange={handleUpload} disabled={uploading} />
-        <span className="muted" style={{ fontSize: 12 }}>Upload .txt/.md files to ingest.</span>
+        <input type="file" accept=".txt,.md,.csv" multiple onChange={handleUpload} disabled={uploading} />
+        <span className="muted" style={{ fontSize: 12 }}>Upload .txt/.md/.csv files to ingest.</span>
       </div>
       <button className="btn-outline" onClick={() => setOpen(false)} style={{ marginTop: 12 }}>Hide</button>
     </div>

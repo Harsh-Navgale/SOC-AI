@@ -76,6 +76,7 @@ from app import wazuh_diagnostics
 from app.s3_inventory import S3NotConfigured, S3CredentialsRequired, S3AuthenticationFailed, fetch_latest_inventory
 from app.asset_coverage import reconcile as reconcile_assets
 from app.risk_score import compute_risk_score
+from app.csv_utils import parse_csv_rows
 from app.alerts_upload import (
     parse_wazuh_alerts_file,
     LARGE_FILE_THRESHOLD_BYTES,
@@ -2120,19 +2121,37 @@ async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
     return {"ingested_chunks": ingested_chunks}
 
 
+def _csv_text_for_ingestion(raw_text: str) -> str:
+    """Converts parsed CSV rows into one self-describing "col: value | col: value" line per
+    row, blank-line-separated — each row becomes its own paragraph for _chunk_text() to split
+    on, so a row never gets split mid-row and always carries its own column names with it
+    (unlike feeding the raw CSV text straight through, which has no blank lines at all and
+    would get hard-sliced by character count like the IP/CIDR whitelist case _chunk_text's
+    label-carrying was built for — except a CSV row has no natural "label" line of its own)."""
+    rows = parse_csv_rows(raw_text)
+    lines = []
+    for row in rows:
+        line = " | ".join(f"{k}: {v}" for k, v in row.items() if str(v).strip())
+        if line:
+            lines.append(line)
+    return "\n\n".join(lines)
+
+
 @app.post("/api/knowledge/upload")
 async def upload_knowledge_docs(files: list[UploadFile] = File(...), admin: dict = Depends(require_admin)):
     """UI equivalent of console/console.py's ingest_docs() — same chunk/embed/upsert path as
     /api/ingest, just driven by a dashboard file picker instead of an admin SSH'd into the
-    console container. Only .txt/.md are accepted; anything else is reported back per-file
-    instead of failing the whole batch."""
+    console container. Only .txt/.md/.csv are accepted; anything else is reported back
+    per-file instead of failing the whole batch."""
     results = []
     for f in files:
-        if not f.filename.lower().endswith((".txt", ".md")):
-            results.append({"filename": f.filename, "error": "Only .txt and .md files are supported"})
+        if not f.filename.lower().endswith((".txt", ".md", ".csv")):
+            results.append({"filename": f.filename, "error": "Only .txt, .md, and .csv files are supported"})
             continue
         raw = await f.read()
         text = raw.decode("utf-8", errors="ignore")
+        if f.filename.lower().endswith(".csv"):
+            text = _csv_text_for_ingestion(text)
         chunk_count = await _ingest_document(f.filename, text)
         results.append({"filename": f.filename, "ingested_chunks": chunk_count})
     await audit.log_action(admin["username"], "knowledge.upload", details={"files": [r["filename"] for r in results]})
