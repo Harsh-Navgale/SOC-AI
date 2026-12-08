@@ -631,10 +631,19 @@ button.ask:disabled { opacity: 0.6; cursor: default; }
 .health-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .health-card-header h3 { margin: 0; font-size: 13.5px; color: var(--text-secondary); font-weight: 600; border-left: none; padding-left: 0; }
 .health-error { word-break: break-word; }
+/* Stronger than the generic h3 divider used mid-page (modals, resolution notes) — this is a
+   top-level grouping label for the whole grid below it, so it needs its own weight to read as
+   a real section break instead of just another muted caption. */
+.health-section > h3 {
+  margin: 28px 0 14px; padding: 0 0 8px; font-size: 12.5px; font-weight: 700;
+  color: var(--text-secondary); letter-spacing: 0.08em; border-left: none; padding-left: 0;
+  border-bottom: 1px solid var(--border);
+}
 .health-section:first-child > h3 { margin-top: 0; }
 .node-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-.node-card { background: var(--bg-surface-2); border-radius: 8px; padding: 10px 12px; flex: 1 1 220px; }
+.node-card { background: var(--bg-surface-2); border-radius: 8px; padding: 10px 12px; flex: 1 1 280px; }
 .node-card-title { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.03em; }
+.node-card .stat-row { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
 
 /* ---- Users / danger ---- */
 .danger-link { background: none; border: none; color: var(--critical); cursor: pointer; padding: 0; text-decoration: underline; font-size: 13px; }
