@@ -311,7 +311,7 @@ async def ask_ai(
     context, sources, chunks, _ = _retrieve_context(query_embedding)
     structured_facts_text = await _structured_facts_for_question(question)
     structured_block = (
-        f"\nStructured facts (exact match from uploaded data — authoritative for the specific IP/CIDR below, prefer this over Organization knowledge if they conflict):\n{_wrap_untrusted('structured-facts', structured_facts_text)}\n"
+        f"\nStructured facts (exact match from uploaded data — authoritative for the specific IP/CIDR below, prefer this over Organization knowledge if they conflict). Answer directly from this; do not reproduce unrelated rows from Organization knowledge or list IPs the analyst didn't ask about:\n{_wrap_untrusted('structured-facts', structured_facts_text)}\n"
         if structured_facts_text else ""
     )
     history_block = _format_history(history)

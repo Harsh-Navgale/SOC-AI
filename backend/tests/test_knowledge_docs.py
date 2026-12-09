@@ -1,7 +1,7 @@
 import asyncio
 from unittest.mock import MagicMock
 
-from app.main import _chunk_text, _extract_ips_and_cidrs, _structured_facts_for_csv
+from app.main import _chunk_text, _extract_ips_and_cidrs, _structured_facts_for_text
 
 
 def _login(client, username="admin", password="test-password"):
@@ -153,10 +153,10 @@ def test_extract_ips_and_cidrs_rejects_out_of_range_octets():
     assert _extract_ips_and_cidrs("version 999.999.999.999 build") == []
 
 
-def test_structured_facts_for_csv_extracts_one_fact_per_distinct_ip():
+def test_structured_facts_for_text_extracts_one_fact_per_distinct_ip():
     raw = "ip,office\n114.143.247.102,Pune Office\n103.231.42.170,Mumbai Region\n"
 
-    facts = _structured_facts_for_csv("clients.csv", raw)
+    facts = _structured_facts_for_text("clients.csv", raw)
 
     keys = {f["key"] for f in facts}
     assert keys == {"114.143.247.102", "103.231.42.170"}
@@ -165,8 +165,21 @@ def test_structured_facts_for_csv_extracts_one_fact_per_distinct_ip():
     assert "Pune Office" in pune_fact["row_text"]
 
 
-def test_structured_facts_for_csv_returns_nothing_for_a_row_with_no_ip():
-    assert _structured_facts_for_csv("notes.csv", "note\njust some text, no addresses here\n") == []
+def test_structured_facts_for_text_returns_nothing_for_a_line_with_no_ip():
+    assert _structured_facts_for_text("notes.csv", "note\njust some text, no addresses here\n") == []
+
+
+def test_structured_facts_for_text_extracts_from_a_markdown_table_line():
+    # The real-world bug this generalization fixes: an IP->client table pasted into a .md
+    # file (not a .csv) must get the same exact-match treatment, not just CSV uploads.
+    md = "| Peneto labs | 3.108.153.251 |\n| Lentra | 122.187.212.114 |\n"
+
+    facts = _structured_facts_for_text("whitelist.md", md)
+
+    keys = {f["key"] for f in facts}
+    assert keys == {"3.108.153.251", "122.187.212.114"}
+    peneto_fact = next(f for f in facts if f["key"] == "3.108.153.251")
+    assert "Peneto labs" in peneto_fact["row_text"]
 
 
 def test_upload_knowledge_docs_csv_populates_structured_facts(client, mock_db, monkeypatch):
@@ -206,6 +219,27 @@ def test_upload_knowledge_docs_csv_reingestion_drops_facts_no_longer_present(cli
 
     assert asyncio.run(mock_db["structured_facts"].find_one({"key": "114.143.247.102"})) is None
     assert asyncio.run(mock_db["structured_facts"].find_one({"key": "103.231.42.170"})) is not None
+
+
+def test_ingest_endpoint_also_populates_structured_facts_for_a_markdown_doc(client, mock_db, monkeypatch):
+    # /api/ingest is the console's upload path (console/console.py's ingest_docs()) — the
+    # structured-facts extraction has to run here too, not just on the dashboard's CSV-only
+    # upload branch, since that's how a non-.csv IP/client table reaches the knowledge base.
+    fake_collection = MagicMock()
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+    token = _login(client)
+
+    resp = client.post(
+        "/api/ingest",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"filename": "whitelist.md", "text": "| Peneto labs | 3.108.153.251 |\n"},
+    )
+
+    assert resp.status_code == 200
+    fact = asyncio.run(mock_db["structured_facts"].find_one({"key": "3.108.153.251"}))
+    assert fact is not None
+    assert fact["source"] == "whitelist.md"
 
 
 def test_delete_knowledge_doc_also_clears_structured_facts_for_that_source(client, mock_db, monkeypatch):

@@ -2100,6 +2100,16 @@ def _chunk_text(text: str, chunk_size: int = 800, overlap: int = 150) -> list[st
 
 
 async def _ingest_document(filename: str, text: str) -> int:
+    # Re-extracting from scratch rather than updating in place: a re-ingested doc may have
+    # dropped an IP/CIDR that was in the old version, and a stale fact would keep answering
+    # for a value the source no longer lists.
+    facts = _structured_facts_for_text(filename, text)
+    await structured_facts.delete_many({"source": filename})
+    if facts:
+        await structured_facts.bulk_write(
+            [UpdateOne({"_id": fact["_id"]}, {"$set": fact}, upsert=True) for fact in facts],
+            ordered=False,
+        )
     chunks = _chunk_text(text)
     for idx, chunk in enumerate(chunks):
         embedding = await embed_text(chunk)
@@ -2172,21 +2182,24 @@ def _extract_ips_and_cidrs(text: str) -> list[tuple[str, bool]]:
     return found
 
 
-def _structured_facts_for_csv(filename: str, raw_text: str) -> list[dict]:
-    """Extracts one fact per distinct IP/CIDR found in a CSV's rows, each carrying the row's
-    full formatted text — so a direct lookup by IP (see rag.py's ask_ai) gets the exact row
-    (e.g. "114.143.247.102 ( Pune Office )") instead of relying on semantic chunk retrieval for
-    data that is really an exact-match table, not prose. See PRODUCTION.md for why this exists:
-    a CSV row flattened into an embedded chunk has no guaranteed attribution past that chunk."""
+def _structured_facts_for_text(filename: str, text: str) -> list[dict]:
+    """Extracts one fact per distinct IP/CIDR found in any ingested document's lines, each
+    carrying that line's full text — so a direct lookup by IP (see rag.py's ask_ai) gets the
+    exact line (e.g. "114.143.247.102 ( Pune Office )") instead of relying on semantic chunk
+    retrieval for data that is really an exact-match table, not prose. Runs on every ingested
+    doc regardless of extension: a CSV's rows are already one per line by the time this runs
+    (via _csv_text_for_ingestion), and a .md/.txt doc (e.g. a pasted IP/client table) gets the
+    exact same per-line scan. See PRODUCTION.md for why this exists: a row flattened into an
+    embedded chunk has no guaranteed attribution past that chunk."""
     facts: dict[str, dict] = {}
-    for idx, row in enumerate(parse_csv_rows(raw_text)):
-        row_text = _format_csv_row(row)
-        if not row_text:
+    for idx, line in enumerate(text.splitlines()):
+        line = line.strip()
+        if not line:
             continue
-        for key, is_cidr in _extract_ips_and_cidrs(row_text):
+        for key, is_cidr in _extract_ips_and_cidrs(line):
             fact_id = f"{filename}:{idx}:{key}"
             facts[fact_id] = {
-                "_id": fact_id, "key": key, "is_cidr": is_cidr, "source": filename, "row_text": row_text,
+                "_id": fact_id, "key": key, "is_cidr": is_cidr, "source": filename, "row_text": line,
             }
     return list(facts.values())
 
@@ -2205,16 +2218,6 @@ async def upload_knowledge_docs(files: list[UploadFile] = File(...), admin: dict
         raw = await f.read()
         text = raw.decode("utf-8", errors="ignore")
         if f.filename.lower().endswith(".csv"):
-            # Re-extracting from scratch rather than updating in place: a re-uploaded CSV may
-            # have dropped an IP/CIDR that was in the old version, and a stale fact would keep
-            # answering for a value the source file no longer lists.
-            facts = _structured_facts_for_csv(f.filename, text)
-            await structured_facts.delete_many({"source": f.filename})
-            if facts:
-                await structured_facts.bulk_write(
-                    [UpdateOne({"_id": fact["_id"]}, {"$set": fact}, upsert=True) for fact in facts],
-                    ordered=False,
-                )
             text = _csv_text_for_ingestion(text)
         chunk_count = await _ingest_document(f.filename, text)
         results.append({"filename": f.filename, "ingested_chunks": chunk_count})
