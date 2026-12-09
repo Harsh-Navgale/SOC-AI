@@ -11,6 +11,7 @@ import {
   getAutoInvestigateConcurrencySetting, setAutoInvestigateConcurrencySetting,
   listConversations, getConversation, renameConversation, deleteConversation,
   getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs, rememberChatNote,
+  clearBrokenAiModels,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
@@ -425,6 +426,18 @@ function BedrockSettingsCard({ models }) {
               ? ` (dashboard session), until ${new Date(status.expires_at).toLocaleString()}.`
               : ' (.env credentials, no expiry).'}
           </p>
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
+            Any model that fails on an actual call (not just a bad answer — truly unavailable)
+            is automatically dropped from every model picker above, so it can't be picked again
+            by mistake. If one was dropped wrongly, e.g. from a one-off transient error, clear
+            the list below and reopen this page to see it offered again.
+          </p>
+          <button
+            className="btn-outline"
+            onClick={() => clearBrokenAiModels().then(() => showToast('Cleared — reopen this page to see previously-excluded models again.')).catch(() => showToast('Failed to clear.'))}
+          >
+            Clear excluded models
+          </button>
         </div>
       ) : (
         <ConnectBedrockForm onConnected={load} />

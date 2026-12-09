@@ -62,6 +62,7 @@ def mock_db(monkeypatch):
     monkeypatch.setattr("app.rule_health.incidents", db["incidents"])
     monkeypatch.setattr("app.rule_health.rule_fp_tracking", db["rule_fp_tracking"])
     monkeypatch.setattr("app.pipeline_settings.system_settings", db["system_settings"])
+    monkeypatch.setattr("app.pipeline_settings.broken_ai_models", db["broken_ai_models"])
     monkeypatch.setattr("app.debug_state.system_settings", db["system_settings"])
     monkeypatch.setattr("app.eval_harness.incidents", db["incidents"])
     monkeypatch.setattr("app.eval_harness.eval_reports", db["eval_reports"])

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from app import bedrock_session, bedrock_client
+from app import bedrock_session, bedrock_client, pipeline_settings
 from app.auth import hash_password
 
 
@@ -137,6 +137,48 @@ def test_ai_models_503_when_bedrock_list_fails(client, mock_db, monkeypatch):
     resp = client.get("/api/ai/models", headers=headers)
 
     assert resp.status_code == 503
+
+
+def test_ai_models_excludes_a_model_already_recorded_as_broken(client, mock_db, monkeypatch):
+    async def fake_bedrock_models():
+        return [
+            {"model_id": "anthropic.claude-haiku-4-5-v1:0", "label": "Claude Haiku 4.5", "provider": "bedrock"},
+            {"model_id": "fake.broken-model-v1:0", "label": "Fake Broken Model", "provider": "bedrock"},
+        ]
+
+    monkeypatch.setattr(bedrock_client, "list_models", fake_bedrock_models)
+    bedrock_session.set_credentials("AKIA123", "shh", None, "us-east-1")
+    asyncio.run(pipeline_settings.mark_ai_model_broken("fake.broken-model-v1:0", "model not found"))
+    headers = {"Authorization": f"Bearer {_login(client)}"}
+
+    resp = client.get("/api/ai/models", headers=headers)
+
+    assert resp.status_code == 200
+    names = [m["name"] for m in resp.json()]
+    assert "bedrock:anthropic.claude-haiku-4-5-v1:0" in names
+    assert "bedrock:fake.broken-model-v1:0" not in names
+
+
+def test_admin_can_clear_the_broken_model_list(client, mock_db):
+    asyncio.run(pipeline_settings.mark_ai_model_broken("fake.broken-model-v1:0", "model not found"))
+    headers = {"Authorization": f"Bearer {_login(client)}"}
+
+    resp = client.delete("/api/settings/broken-ai-models", headers=headers)
+
+    assert resp.status_code == 200
+    assert asyncio.run(pipeline_settings.get_broken_ai_models()) == {}
+
+
+def test_non_admin_cannot_clear_the_broken_model_list(client, mock_db):
+    asyncio.run(mock_db["users"].insert_one({
+        "_id": "alice", "password_hash": hash_password("alice-pw"), "role": "analyst",
+        "created_at": "2026-01-01T00:00:00+00:00",
+    }))
+    token = _login(client, "alice", "alice-pw")
+
+    resp = client.delete("/api/settings/broken-ai-models", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 403
 
 
 # ---- default AI model setting ----

@@ -17,6 +17,11 @@ notifications = db["notifications"]
 ai_usage = db["ai_usage"]
 system_settings = db["system_settings"]
 structured_facts = db["structured_facts"]
+# One document per model id (_id = model_id), not a dict keyed by model_id inside a single
+# system_settings doc — Bedrock model ids always contain a dot (e.g. "anthropic.claude-...",
+# "amazon.nova-..."), and Mongo's $set interprets a dot in a *field path* as nesting, so a
+# dotted key inside one doc would silently misfile instead of matching on lookup.
+broken_ai_models = db["broken_ai_models"]
 
 
 async def ensure_indexes():

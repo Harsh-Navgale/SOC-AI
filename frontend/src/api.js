@@ -284,6 +284,8 @@ export const getFallbackAiModelSetting = () => request('/settings/fallback-ai-mo
 export const setFallbackAiModelSetting = (modelId) =>
   request('/settings/fallback-ai-model', { method: 'POST', body: JSON.stringify({ model_id: modelId }) })
 
+export const clearBrokenAiModels = () => request('/settings/broken-ai-models', { method: 'DELETE' })
+
 export const getAiEmbeddingModels = () => request('/ai/embedding-models')
 export const getDefaultEmbeddingModelSetting = () => request('/settings/default-embedding-model')
 export const setDefaultEmbeddingModelSetting = (modelId) =>

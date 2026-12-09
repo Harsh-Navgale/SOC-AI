@@ -180,6 +180,10 @@ async def _generate(prompt: str, model: str | None = None) -> dict:
     except Exception as exc:
         primary_exc = exc
         logger.warning("AI model %r failed: %s", primary, exc)
+        # Stored bare (no "bedrock:" prefix), matching bedrock_client.list_models()'s model_id —
+        # ai_models()'s picker filters against that same bare id.
+        bare_primary = primary[len("bedrock:"):] if primary.startswith("bedrock:") else primary
+        await pipeline_settings.mark_ai_model_broken(bare_primary, str(exc))
 
     fallback_model = await pipeline_settings.get_fallback_ai_model()
     if not fallback_model or fallback_model == primary:

@@ -1141,7 +1141,7 @@ def test_generate_falls_back_to_default_bedrock_chat_model_when_no_default_confi
     assert result["model_used"] == f"bedrock:{rag.DEFAULT_BEDROCK_CHAT_MODEL}"
 
 
-def test_generate_raises_original_error_when_no_fallback_configured(monkeypatch):
+def test_generate_raises_original_error_when_no_fallback_configured(monkeypatch, mock_db):
     async def boom_bedrock(prompt, model_id, system_text=""):
         raise bedrock_client.BedrockCredentialsRequired("not connected")
 
@@ -1153,7 +1153,7 @@ def test_generate_raises_original_error_when_no_fallback_configured(monkeypatch)
 
 # ---- fallback_ai_model (a second Bedrock model/profile, consulted only on primary failure) ----
 
-def test_generate_crosses_over_to_the_fallback_model_when_primary_is_unavailable(monkeypatch):
+def test_generate_crosses_over_to_the_fallback_model_when_primary_is_unavailable(monkeypatch, mock_db):
     async def fake_get_fallback():
         return "bedrock:fallback-model"
 
@@ -1172,7 +1172,7 @@ def test_generate_crosses_over_to_the_fallback_model_when_primary_is_unavailable
     assert result["model_used"] == "bedrock:fallback-model"
 
 
-def test_generate_notifies_once_on_fallback_then_resets_on_recovery(monkeypatch):
+def test_generate_notifies_once_on_fallback_then_resets_on_recovery(monkeypatch, mock_db):
     notified = []
 
     async def fake_create(message, type_, user=None, incident_id=None):
@@ -1212,7 +1212,7 @@ def test_generate_notifies_once_on_fallback_then_resets_on_recovery(monkeypatch)
     assert rag._fallback_notified is False
 
 
-def test_generate_raises_when_both_primary_and_fallback_fail(monkeypatch):
+def test_generate_raises_when_both_primary_and_fallback_fail(monkeypatch, mock_db):
     async def fake_get_fallback():
         return "bedrock:fallback-model"
 
@@ -1224,6 +1224,25 @@ def test_generate_raises_when_both_primary_and_fallback_fail(monkeypatch):
 
     with pytest.raises(bedrock_client.BedrockCredentialsRequired):
         asyncio.run(rag._generate("prompt", model="bedrock:primary-model"))
+
+
+def test_generate_records_the_primary_model_as_broken_on_failure(monkeypatch, mock_db):
+    async def fake_get_fallback():
+        return "bedrock:fallback-model"
+
+    async def fake_invoke(prompt, model_id, system_text=""):
+        if model_id == "primary-model":
+            raise bedrock_client.BedrockCredentialsRequired("model not found")
+        return {"text": "from fallback", "model_used": model_id, "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag.pipeline_settings, "get_fallback_ai_model", fake_get_fallback)
+    monkeypatch.setattr(rag.bedrock_client, "invoke", fake_invoke)
+
+    asyncio.run(rag._generate("prompt", model="bedrock:primary-model"))
+
+    broken = asyncio.run(rag.pipeline_settings.get_broken_ai_models())
+    assert "primary-model" in broken
+    assert "model not found" in broken["primary-model"]["error"]
 
 
 def test_generate_does_not_cross_over_when_primary_succeeds(monkeypatch):

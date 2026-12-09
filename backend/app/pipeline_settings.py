@@ -5,7 +5,9 @@ backend, fine since only the backend's own scheduler reads it) and the alert-ing
 container/process with no shared memory with the backend, so its pause has to live somewhere
 both sides can see it. Mongo is that shared place.
 """
-from app.db import system_settings
+from datetime import datetime, timezone
+
+from app.db import broken_ai_models, system_settings
 
 _STAGE_ID = "case_correlation"
 
@@ -148,3 +150,32 @@ async def is_structured_output_enabled() -> bool:
 
 async def set_structured_output_enabled(enabled: bool) -> None:
     await system_settings.update_one({"_id": _STRUCTURED_OUTPUT_ID}, {"$set": {"enabled": enabled}}, upsert=True)
+
+
+# Bedrock's list_foundation_models() (bedrock_client.list_models()) returns every model AWS
+# lists for this account/region, including ones that list fine but fail on actual invoke (seen
+# live: catalog entries _generate() always has to cross over from). Rather than guessing from
+# the model id which ones are real, this records a model the first time it actually fails an
+# invoke, so the picker (GET /api/ai/models) can stop offering it. A single failure is enough to
+# record it — the same broad, one-shot-per-outage treatment _generate() already gives any
+# primary-model failure (see _fallback_notified) — so a model wrongly flagged from a transient
+# error needs an admin to clear it (clear_broken_ai_models()). One document per model id in its
+# own collection (app.db.broken_ai_models), not a dict nested inside a system_settings doc —
+# every real Bedrock model id contains a dot (e.g. "anthropic.claude-..."), which Mongo's $set
+# would otherwise interpret as a nested-field path instead of a literal key.
+
+
+async def get_broken_ai_models() -> dict[str, dict]:
+    return {doc["_id"]: doc async for doc in broken_ai_models.find({})}
+
+
+async def mark_ai_model_broken(model_id: str, error: str) -> None:
+    await broken_ai_models.update_one(
+        {"_id": model_id},
+        {"$set": {"error": error[:300], "failed_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+
+
+async def clear_broken_ai_models() -> None:
+    await broken_ai_models.delete_many({})

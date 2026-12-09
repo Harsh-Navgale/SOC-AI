@@ -1815,9 +1815,11 @@ async def ai_models(_user: dict = Depends(require_auth)):
     and every other Bedrock call use) and raises its own clear error if truly nothing is configured.
     """
     try:
+        broken = await pipeline_settings.get_broken_ai_models()
         models = [
             {"name": f"bedrock:{m['model_id']}", "label": m["label"], "provider": "bedrock"}
             for m in await bedrock_client.list_models()
+            if m["model_id"] not in broken
         ]
     except Exception as exc:
         logger.warning("Failed to list Bedrock models: %s", exc)
@@ -1826,6 +1828,17 @@ async def ai_models(_user: dict = Depends(require_auth)):
     if not models:
         raise HTTPException(status_code=503, detail="No AI models available (Bedrock not connected)")
     return models
+
+
+@app.delete("/api/settings/broken-ai-models")
+async def clear_broken_ai_models_setting(admin: dict = Depends(require_admin)):
+    """Admin escape hatch: a model only needs one failed invoke to disappear from ai_models()'s
+    picker (rag.py's _generate() records it there), which can wrongly hide one that failed from
+    a transient error rather than genuinely not working. Clears the list so every model the
+    Bedrock catalog reports is offered again."""
+    await pipeline_settings.clear_broken_ai_models()
+    await audit.log_action(admin["username"], "broken_ai_models.clear")
+    return {"status": "cleared"}
 
 
 @app.get("/api/settings/default-ai-model")
