@@ -284,6 +284,28 @@ def test_remember_chat_note_ingests_the_qa_pair_as_a_knowledge_doc(client, mock_
     assert "Cortex XDR" in doc_text and "203.0.113.0/24" in doc_text
 
 
+def test_list_resolved_case_precedents_excludes_uploaded_docs(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    fake_collection.get.return_value = {
+        "metadatas": [
+            {"source": "case-abc123", "type": "resolved_case", "disposition": "false_positive", "rule_key": "100100"},
+        ],
+        "documents": ["Resolved case for ...\nHuman-confirmed disposition: false_positive\nResolution: Test"],
+    }
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    token = _login(client)
+
+    resp = client.get("/api/knowledge/resolved-cases", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    cases = resp.json()["cases"]
+    assert len(cases) == 1
+    assert cases[0]["source"] == "case-abc123"
+    assert cases[0]["disposition"] == "false_positive"
+    assert cases[0]["rule_key"] == "100100"
+    fake_collection.get.assert_called_with(where={"type": "resolved_case"}, include=["metadatas", "documents"])
+
+
 def test_delete_knowledge_doc_also_clears_structured_facts_for_that_source(client, mock_db, monkeypatch):
     fake_collection = MagicMock()
     fake_collection.get.return_value = {"ids": ["clients.csv-0"]}

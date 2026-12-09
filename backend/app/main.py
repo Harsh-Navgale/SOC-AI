@@ -2314,6 +2314,25 @@ async def list_knowledge_docs(_user: dict = Depends(require_auth)):
     return {"documents": [{"filename": k, "chunk_count": v} for k, v in sorted(counts.items())]}
 
 
+@app.get("/api/knowledge/resolved-cases")
+async def list_resolved_case_precedents(_user: dict = Depends(require_auth)):
+    """The resolved_case precedents list_knowledge_docs excludes — one ChromaDB document per
+    closed incident (embed_case_resolution upserts a single id, never chunked), so no chunk
+    count to show, just the disposition/rule/summary an investigation or Ask AI would retrieve."""
+    got = collection.get(where={"type": "resolved_case"}, include=["metadatas", "documents"])
+    cases = [
+        {
+            "source": meta["source"],
+            "disposition": meta.get("disposition"),
+            "rule_key": meta.get("rule_key"),
+            "summary": doc,
+        }
+        for meta, doc in zip(got["metadatas"], got["documents"])
+    ]
+    cases.sort(key=lambda c: c["source"])
+    return {"cases": cases}
+
+
 @app.delete("/api/knowledge")
 async def delete_knowledge_doc(filename: str, admin: dict = Depends(require_admin)):
     existing = collection.get(where={"source": filename}, include=[])

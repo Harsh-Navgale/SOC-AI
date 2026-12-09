@@ -10,7 +10,7 @@ import {
   getMonthlyBudgetCapSetting, setMonthlyBudgetCapSetting, getDebugDiagnostics,
   getAutoInvestigateConcurrencySetting, setAutoInvestigateConcurrencySetting,
   listConversations, getConversation, renameConversation, deleteConversation,
-  getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs, rememberChatNote,
+  getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs, rememberChatNote, getResolvedCasePrecedents,
   clearBrokenAiModels, getExcludedModelKeywordsSetting, setExcludedModelKeywordsSetting,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
@@ -560,6 +560,65 @@ function KnowledgeBaseCard() {
   )
 }
 
+function ResolvedCasesCard() {
+  const [open, setOpen] = useState(false)
+  const [cases, setCases] = useState(null)
+  const { showToast } = useToast()
+
+  const load = () => getResolvedCasePrecedents().then((r) => setCases(r.cases)).catch(() => {})
+
+  useEffect(() => {
+    if (open) load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const handleDelete = async (source) => {
+    try {
+      await deleteKnowledgeDoc(source)
+      showToast(`Removed ${source} from the knowledge base.`, 'success')
+      load()
+    } catch (err) {
+      showToast(err.message)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button className="btn-outline" onClick={() => setOpen(true)} style={{ marginBottom: 16 }}>
+        Resolved case precedents
+      </button>
+    )
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 560, marginBottom: 20 }}>
+      <h3 style={{ margin: '0 0 10px' }}>Resolved case precedents</h3>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Closed incidents embedded as confirmed-disposition precedents for investigations and Ask
+        AI to match against. Removing one deletes it from the vector DB.
+      </p>
+      {cases === null && <p className="muted">Loading...</p>}
+      {cases?.length === 0 && <p className="muted">No resolved-case precedents yet.</p>}
+      {cases?.length > 0 && (
+        <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 260, overflowY: 'auto' }}>
+          {cases.map((c) => (
+            <li key={c.source} style={{ padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>
+                  {c.source} <span className="muted">({c.disposition}{c.rule_key ? ` · ${c.rule_key}` : ''})</span>
+                </span>
+                <button type="button" className="danger-link" onClick={() => handleDelete(c.source)}>Remove</button>
+              </div>
+              <div className="muted" style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{c.summary}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button className="btn-outline" onClick={() => setOpen(false)} style={{ marginTop: 12 }}>Hide</button>
+    </div>
+  )
+}
+
 function storedMessageToLocal(m) {
   if (m.role === 'user') return { role: 'user', content: m.content, author: m.author }
   return {
@@ -822,6 +881,7 @@ export default function AIChat({ startFrom, onStartConsumed } = {}) {
           <div style={{ padding: '0 16px' }}>
             <BedrockSettingsCard models={models} />
             <KnowledgeBaseCard />
+            <ResolvedCasesCard />
           </div>
         )}
 

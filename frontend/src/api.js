@@ -407,6 +407,7 @@ export const uploadThreatIntelWhitelist = (files) => {
 
 export const getKnowledgeDocs = () => request('/knowledge')
 export const deleteKnowledgeDoc = (filename) => request(`/knowledge?filename=${encodeURIComponent(filename)}`, { method: 'DELETE' })
+export const getResolvedCasePrecedents = () => request('/knowledge/resolved-cases')
 export const uploadKnowledgeDocs = (files) => {
   const formData = new FormData()
   for (const file of files) formData.append('files', file)
