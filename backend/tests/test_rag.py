@@ -241,6 +241,7 @@ def test_ask_ai_prompt_includes_structured_facts_block_when_a_match_exists(monke
         return [0.1]
 
     def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        captured["n_results"] = n_results
         return "", [], [], []
 
     async def fake_generate(prompt, model=None):
@@ -255,6 +256,11 @@ def test_ask_ai_prompt_includes_structured_facts_block_when_a_match_exists(monke
 
     assert "Structured facts" in captured["prompt"]
     assert "Pune Office" in captured["prompt"]
+    # A structured-facts hit already answers the question authoritatively — padding out to
+    # the usual 6 vector chunks on top of that was the actual source of noisy, irrelevant
+    # "sources" and bloated answers (diagnosed live: a 114.143.247.102 question pulled in 6
+    # chunks, half unrelated to that IP, and the model echoed all of them).
+    assert captured["n_results"] == 2
 
 
 def test_ask_ai_prompt_omits_structured_facts_block_when_no_match(monkeypatch):

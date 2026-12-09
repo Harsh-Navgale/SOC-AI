@@ -308,8 +308,13 @@ async def ask_ai(
         logger.error("Embedding request to Bedrock failed: %s", exc)
         raise HTTPException(status_code=503, detail="AI embedding service unavailable")
 
-    context, sources, chunks, _ = _retrieve_context(query_embedding)
     structured_facts_text = await _structured_facts_for_question(question)
+    # A structured-facts exact match already answers the specific IP/CIDR in the question
+    # authoritatively — pulling the usual 6 vector chunks on top of that mostly adds noise
+    # (duplicate/irrelevant fragments padding out to the n_results quota), which is exactly
+    # what was driving verbose, unfocused answers. Still keep a couple for any other part of
+    # a compound question, just not a full 6.
+    context, sources, chunks, _ = _retrieve_context(query_embedding, n_results=2 if structured_facts_text else 6)
     structured_block = (
         f"\nStructured facts (exact match from uploaded data — authoritative for the specific IP/CIDR below, prefer this over Organization knowledge if they conflict). Answer directly from this; do not reproduce unrelated rows from Organization knowledge or list IPs the analyst didn't ask about:\n{_wrap_untrusted('structured-facts', structured_facts_text)}\n"
         if structured_facts_text else ""
@@ -334,6 +339,7 @@ CORE DIRECTIVES
    → If none of (a)–(d) can answer the question, say so. Never fabricate IOCs, log entries, CVEs, or remediation steps.
 
 2. RESPONSE GUIDELINES:
+   - Match response length and structure to the question's actual complexity. A quick factual lookup ("is this IP known?", "what range does this client use?") gets a short, direct answer — one or two sentences, no headers, no numbered action plan. Reserve the full Observation/Analysis/Next Steps/severity structure below for a genuine multi-step investigation request.
    - Be direct and actionable. Analysts are mid-investigation — lead with the answer, then explain.
    - When recommending actions, distinguish between IMMEDIATE (contain/isolate), SHORT-TERM (eradicate), and LONG-TERM (harden/prevent).
    - For detection queries: provide specific log sources, field names, and query logic the analyst can run.
