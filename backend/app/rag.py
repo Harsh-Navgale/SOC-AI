@@ -31,6 +31,13 @@ ask_ai_cache = db["ask_ai_cache"]
 _ASK_AI_CACHE_TTL_SECONDS = 30 * 60
 
 _IP_CIDR_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+_HOSTNAME_RE = re.compile(r"\b[\w-]+\.serviceurl\.in\b", re.IGNORECASE)
+
+
+def _extract_hostnames(text: str) -> list[str]:
+    """Own copy of main.py's helper of the same name (see _extract_ips_and_cidrs's docstring
+    for why this codebase duplicates small private helpers across modules)."""
+    return sorted({m.lower() for m in _HOSTNAME_RE.findall(text)})
 
 
 def _extract_ips_and_cidrs(text: str) -> list[tuple[str, bool]]:
@@ -57,20 +64,23 @@ async def _structured_facts_for_question(question: str) -> str:
     """Exact-match lookup against rows extracted from uploaded CSVs (main.py's
     _structured_facts_for_csv) — a client/IP whitelist is a table, not prose, and belongs in a
     direct lookup rather than at the mercy of semantic chunk retrieval."""
-    hits = _extract_ips_and_cidrs(question)
-    if not hits:
+    ip_cidr_hits = _extract_ips_and_cidrs(question)
+    hostnames = _extract_hostnames(question)
+    if not ip_cidr_hits and not hostnames:
         return ""
 
     seen: set[str] = set()
     matches: list[str] = []
-    exact_keys = [key for key, is_cidr in hits if not is_cidr]
+    exact_keys = [key for key, is_cidr in ip_cidr_hits if not is_cidr] + hostnames
     if exact_keys:
         async for doc in structured_facts.find({"key": {"$in": exact_keys}, "is_cidr": False}):
             if doc["row_text"] not in seen:
                 seen.add(doc["row_text"])
                 matches.append(doc["row_text"])
 
-    queried_ips = [ipaddress.ip_address(key) for key, is_cidr in hits if not is_cidr]
+    # Only genuine IPs (never hostnames) are valid candidates for a CIDR-containment check —
+    # ipaddress.ip_address() would raise on a hostname string.
+    queried_ips = [ipaddress.ip_address(key) for key, is_cidr in ip_cidr_hits if not is_cidr]
     if queried_ips:
         async for doc in structured_facts.find({"is_cidr": True}):
             try:

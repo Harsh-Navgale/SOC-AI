@@ -1,7 +1,7 @@
 import asyncio
 from unittest.mock import MagicMock
 
-from app.main import _chunk_text, _extract_ips_and_cidrs, _structured_facts_for_text
+from app.main import _chunk_text, _extract_hostnames, _extract_ips_and_cidrs, _structured_facts_for_text
 
 
 def _login(client, username="admin", password="test-password"):
@@ -167,6 +167,25 @@ def test_structured_facts_for_text_extracts_one_fact_per_distinct_ip():
 
 def test_structured_facts_for_text_returns_nothing_for_a_line_with_no_ip():
     assert _structured_facts_for_text("notes.csv", "note\njust some text, no addresses here\n") == []
+
+
+def test_extract_hostnames_finds_serviceurl_in_hostnames_case_insensitively():
+    assert _extract_hostnames("hits on HTTPS://7104365897053.ServiceURL.in/ today") == [
+        "7104365897053.serviceurl.in"
+    ]
+
+
+def test_structured_facts_for_text_extracts_hostname_facts_from_an_endpoint_table():
+    # The real-world gap this closes: *.serviceurl.in hostnames in the Lentra endpoint docs
+    # were never structured facts, only IP/CIDR was — so a hostname lookup fell back entirely
+    # on fragile vector retrieval of a dense multi-client table.
+    md = "| IndusInd | 7104365890046.serviceurl.in | */web/ -> Folder |\n"
+
+    facts = _structured_facts_for_text("Lentra_Endpoints_Url_Generator.md", md)
+
+    assert facts[0]["key"] == "7104365890046.serviceurl.in"
+    assert facts[0]["is_cidr"] is False
+    assert "IndusInd" in facts[0]["row_text"]
 
 
 def test_structured_facts_for_text_extracts_from_a_markdown_table_line():

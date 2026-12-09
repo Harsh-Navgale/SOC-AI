@@ -508,7 +508,7 @@ button.ask:disabled { opacity: 0.6; cursor: default; }
 .msg-copy:hover { color: var(--text-primary); }
 .context-panel { flex-basis: 100%; width: 100%; margin-top: 10px; margin-left: 34px; border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .context-panel .full-log-line { max-height: 320px; overflow-y: auto; }
-.context-chunk { background: var(--bg-surface-2); border-radius: 7px; padding: 8px 10px; font-size: 12px; }
+.context-chunk { background: var(--bg-surface-2); border-radius: 7px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
 .context-chunk-source { font-family: var(--mono); color: var(--accent); font-size: 11px; margin-bottom: 4px; }
 
 .code-block { margin: 8px 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg-canvas); }

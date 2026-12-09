@@ -230,6 +230,22 @@ def test_structured_facts_for_question_returns_empty_string_with_no_ip_in_questi
     assert asyncio.run(rag._structured_facts_for_question("what should I do about this alert?")) == ""
 
 
+def test_structured_facts_for_question_returns_an_exact_hostname_match():
+    # Closes the gap where *.serviceurl.in hostnames (the Lentra endpoint docs' own key shape)
+    # had no exact-match path at all, unlike IPs/CIDRs.
+    asyncio.run(rag.structured_facts.insert_one({
+        "_id": "Lentra_Endpoints_Url_Generator.md:0:7104365890046.serviceurl.in",
+        "key": "7104365890046.serviceurl.in", "is_cidr": False,
+        "source": "Lentra_Endpoints_Url_Generator.md", "row_text": "IndusInd | 7104365890046.serviceurl.in",
+    }))
+
+    result = asyncio.run(rag._structured_facts_for_question(
+        "we are observing hits on https://7104365890046.serviceurl.in/ from 13.235.21.114"
+    ))
+
+    assert "IndusInd" in result
+
+
 def test_ask_ai_prompt_includes_structured_facts_block_when_a_match_exists(monkeypatch):
     captured = {}
     asyncio.run(rag.structured_facts.insert_one({

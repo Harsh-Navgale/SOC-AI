@@ -2217,6 +2217,16 @@ def _csv_text_for_ingestion(raw_text: str) -> str:
 
 
 _IP_CIDR_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+_HOSTNAME_RE = re.compile(r"\b[\w-]+\.serviceurl\.in\b", re.IGNORECASE)
+
+
+def _extract_hostnames(text: str) -> list[str]:
+    """*.serviceurl.in is this org's own asset-hosting domain (every Lentra endpoint doc and
+    the dashboard itself use it) — treated as an exact-match key the same way an IP is, since a
+    row like "7104365890046.serviceurl.in" needs literal lookup, not semantic retrieval over a
+    dense multi-client table (same reasoning as _extract_ips_and_cidrs, just for a different
+    key shape that ipaddress can't validate)."""
+    return sorted({m.lower() for m in _HOSTNAME_RE.findall(text)})
 
 
 def _extract_ips_and_cidrs(text: str) -> list[tuple[str, bool]]:
@@ -2257,6 +2267,11 @@ def _structured_facts_for_text(filename: str, text: str) -> list[dict]:
             fact_id = f"{filename}:{idx}:{key}"
             facts[fact_id] = {
                 "_id": fact_id, "key": key, "is_cidr": is_cidr, "source": filename, "row_text": line,
+            }
+        for hostname in _extract_hostnames(line):
+            fact_id = f"{filename}:{idx}:{hostname}"
+            facts[fact_id] = {
+                "_id": fact_id, "key": hostname, "is_cidr": False, "source": filename, "row_text": line,
             }
     return list(facts.values())
 
