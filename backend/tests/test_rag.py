@@ -285,6 +285,29 @@ def test_ask_ai_prompt_omits_structured_facts_block_when_no_match(monkeypatch):
     assert "Structured facts" not in captured["prompt"]
 
 
+def test_ask_ai_merges_multiple_chunks_from_the_same_source_into_one(monkeypatch):
+    # Diagnosed live: two retrieved chunks of the same saved "Remember this" note showed up
+    # as "Show 2 sources" with the identical filename listed twice. context_chunks should
+    # have one entry per distinct source, not one per chunk.
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "ctx", ["notes.md", "notes.md"], ["first half", "second half"], []
+
+    async def fake_generate(prompt, model=None):
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    result = asyncio.run(rag.ask_ai("what about this note"))
+
+    assert result["sources"] == ["notes.md"]
+    assert result["context_chunks"] == [{"source": "notes.md", "text": "first half\n\nsecond half"}]
+
+
 # ---- ask_ai: must defer to the configured default model, never hardcode a fallback ----
 
 def test_ask_ai_uses_the_configured_default_model_when_none_given(monkeypatch):

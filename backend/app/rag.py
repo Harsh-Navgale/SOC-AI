@@ -391,10 +391,16 @@ Answer:"""
 
     cache_read_tokens = result.get("cache_read_tokens", 0)
     cache_write_tokens = result.get("cache_write_tokens", 0)
+    # Two retrieved chunks can come from the same file (seen live: a saved "Remember this"
+    # note split across chunk boundaries) — merge by source so the UI shows one source with
+    # its combined text instead of the same filename listed twice.
+    merged_by_source: dict[str, list[str]] = {}
+    for s, c in zip(sources, chunks):
+        merged_by_source.setdefault(s, []).append(c)
     response = {
         "answer": result["text"].strip(),
-        "sources": sources,
-        "context_chunks": [{"source": s, "text": c} for s, c in zip(sources, chunks)],
+        "sources": list(merged_by_source),
+        "context_chunks": [{"source": s, "text": "\n\n".join(texts)} for s, texts in merged_by_source.items()],
         "model": result["model_used"],
         "elapsed_seconds": round(elapsed, 2),
         "prompt": prompt,
