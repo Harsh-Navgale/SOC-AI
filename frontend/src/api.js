@@ -286,6 +286,10 @@ export const setFallbackAiModelSetting = (modelId) =>
 
 export const clearBrokenAiModels = () => request('/settings/broken-ai-models', { method: 'DELETE' })
 
+export const getExcludedModelKeywordsSetting = () => request('/settings/excluded-model-keywords')
+export const setExcludedModelKeywordsSetting = (keywords) =>
+  request('/settings/excluded-model-keywords', { method: 'POST', body: JSON.stringify({ keywords }) })
+
 export const getAiEmbeddingModels = () => request('/ai/embedding-models')
 export const getDefaultEmbeddingModelSetting = () => request('/settings/default-embedding-model')
 export const setDefaultEmbeddingModelSetting = (modelId) =>

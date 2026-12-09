@@ -29,6 +29,10 @@ class WhitelistAddRequest(BaseModel):
     text: str
 
 
+class ExcludedModelKeywordsRequest(BaseModel):
+    keywords: list[str]
+
+
 class ContextChunk(BaseModel):
     source: str
     text: str

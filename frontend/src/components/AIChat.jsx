@@ -11,7 +11,7 @@ import {
   getAutoInvestigateConcurrencySetting, setAutoInvestigateConcurrencySetting,
   listConversations, getConversation, renameConversation, deleteConversation,
   getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs, rememberChatNote,
-  clearBrokenAiModels,
+  clearBrokenAiModels, getExcludedModelKeywordsSetting, setExcludedModelKeywordsSetting,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
@@ -158,10 +158,13 @@ function BedrockSettingsCard({ models }) {
   const [concurrency, setConcurrencyState] = useState(1)
   const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [monthToDateCost, setMonthToDateCost] = useState(null)
+  const [excludedKeywordsText, setExcludedKeywordsText] = useState('')
+  const [savingExcludedKeywords, setSavingExcludedKeywords] = useState(false)
   const { showToast } = useToast()
 
   const load = () => {
     getBedrockStatus().then(setStatus).catch(() => {})
+    getExcludedModelKeywordsSetting().then((r) => setExcludedKeywordsText((r.keywords || []).join('\n'))).catch(() => {})
     getDefaultAiModelSetting().then((r) => setDefaultModelState(r.model_id || '')).catch(() => {})
     getFallbackAiModelSetting().then((r) => setFallbackModelState(r.model_id || '')).catch(() => {})
     getAiEmbeddingModels().then(setEmbeddingModels).catch(() => {})
@@ -178,6 +181,20 @@ function BedrockSettingsCard({ models }) {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const handleSaveExcludedKeywords = async () => {
+    const keywords = excludedKeywordsText.split('\n').map((k) => k.trim()).filter(Boolean)
+    setSavingExcludedKeywords(true)
+    try {
+      const r = await setExcludedModelKeywordsSetting(keywords)
+      setExcludedKeywordsText((r.keywords || []).join('\n'))
+      showToast('Excluded model keywords updated — reopen this page to see the picker reflect it.', 'success')
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setSavingExcludedKeywords(false)
+    }
+  }
 
   const handleDefaultModelChange = async (e) => {
     const modelId = e.target.value
@@ -437,6 +454,23 @@ function BedrockSettingsCard({ models }) {
             onClick={() => clearBrokenAiModels().then(() => showToast('Cleared — reopen this page to see previously-excluded models again.')).catch(() => showToast('Failed to clear.'))}
           >
             Clear excluded models
+          </button>
+          <h3 style={{ margin: '16px 0 10px' }}>Excluded model keywords</h3>
+          <p className="muted" style={{ marginTop: 0, fontSize: 12, lineHeight: 1.6 }}>
+            Hides whole model families from every picker by name (one keyword per line, e.g.
+            "gpt", "kimi", "gemma", "deepseek") — matched case-insensitively against each
+            model's label and id, before it's ever tried. Separate from the broken-model list
+            above, which only hides a model after it's already failed once.
+          </p>
+          <textarea
+            value={excludedKeywordsText}
+            onChange={(e) => setExcludedKeywordsText(e.target.value)}
+            placeholder={'One keyword per line, e.g.\ngpt\nkimi\ngemma\ndeepseek'}
+            rows={4}
+            style={{ width: '100%', fontFamily: 'monospace', marginBottom: 8 }}
+          />
+          <button className="btn-outline" onClick={handleSaveExcludedKeywords} disabled={savingExcludedKeywords}>
+            {savingExcludedKeywords ? 'Saving...' : 'Save keywords'}
           </button>
         </div>
       ) : (

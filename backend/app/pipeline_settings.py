@@ -179,3 +179,24 @@ async def mark_ai_model_broken(model_id: str, error: str) -> None:
 
 async def clear_broken_ai_models() -> None:
     await broken_ai_models.delete_many({})
+
+
+# Admin-maintained, on top of broken_ai_models above: that one only hides a model after it's
+# actually failed once; this lets an admin pre-emptively hide whole families by name (e.g. "gpt",
+# "kimi") they already know they don't want offered, without waiting for a failed call. Matched
+# case-insensitively against both the model's label and its id in GET /api/ai/models. A plain
+# list value, not a dict keyed by the keyword — no dotted-key pitfall here since keywords aren't
+# used as Mongo field paths.
+_EXCLUDED_MODEL_KEYWORDS_ID = "excluded_model_keywords"
+
+
+async def get_excluded_model_keywords() -> list[str]:
+    doc = await system_settings.find_one({"_id": _EXCLUDED_MODEL_KEYWORDS_ID})
+    return doc.get("keywords", []) if doc else []
+
+
+async def set_excluded_model_keywords(keywords: list[str]) -> None:
+    cleaned = sorted({kw.strip() for kw in keywords if kw.strip()})
+    await system_settings.update_one(
+        {"_id": _EXCLUDED_MODEL_KEYWORDS_ID}, {"$set": {"keywords": cleaned}}, upsert=True
+    )

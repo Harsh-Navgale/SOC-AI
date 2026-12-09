@@ -38,6 +38,7 @@ from app.schemas import (
     IngestRequest,
     RememberChatNoteRequest,
     WhitelistAddRequest,
+    ExcludedModelKeywordsRequest,
     ConversationSummary,
     ConversationDetail,
     RenameConversationRequest,
@@ -1816,10 +1817,12 @@ async def ai_models(_user: dict = Depends(require_auth)):
     """
     try:
         broken = await pipeline_settings.get_broken_ai_models()
+        excluded_keywords = await pipeline_settings.get_excluded_model_keywords()
         models = [
             {"name": f"bedrock:{m['model_id']}", "label": m["label"], "provider": "bedrock"}
             for m in await bedrock_client.list_models()
             if m["model_id"] not in broken
+            and not any(kw.lower() in m["model_id"].lower() or kw.lower() in m["label"].lower() for kw in excluded_keywords)
         ]
     except Exception as exc:
         logger.warning("Failed to list Bedrock models: %s", exc)
@@ -1839,6 +1842,21 @@ async def clear_broken_ai_models_setting(admin: dict = Depends(require_admin)):
     await pipeline_settings.clear_broken_ai_models()
     await audit.log_action(admin["username"], "broken_ai_models.clear")
     return {"status": "cleared"}
+
+
+@app.get("/api/settings/excluded-model-keywords")
+async def get_excluded_model_keywords_setting(_user: dict = Depends(require_auth)):
+    return {"keywords": await pipeline_settings.get_excluded_model_keywords()}
+
+
+@app.post("/api/settings/excluded-model-keywords")
+async def set_excluded_model_keywords_setting(payload: ExcludedModelKeywordsRequest, admin: dict = Depends(require_admin)):
+    """Pre-emptively hides whole model families from GET /api/ai/models by name (e.g. "gpt",
+    "kimi", "gemma", "deepseek") — on top of broken_ai_models, which only hides a model after
+    it's already failed once. Matched case-insensitively against each model's label and id."""
+    await pipeline_settings.set_excluded_model_keywords(payload.keywords)
+    await audit.log_action(admin["username"], "excluded_model_keywords.set", details={"keywords": payload.keywords})
+    return {"keywords": await pipeline_settings.get_excluded_model_keywords()}
 
 
 @app.get("/api/settings/default-ai-model")
