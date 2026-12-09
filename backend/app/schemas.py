@@ -20,6 +20,11 @@ class IngestRequest(BaseModel):
     text: str
 
 
+class RememberChatNoteRequest(BaseModel):
+    question: str
+    answer: str
+
+
 class WhitelistAddRequest(BaseModel):
     text: str
 

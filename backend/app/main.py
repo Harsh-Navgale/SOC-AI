@@ -36,6 +36,7 @@ from app.schemas import (
     AskRequest,
     AskResponse,
     IngestRequest,
+    RememberChatNoteRequest,
     WhitelistAddRequest,
     ConversationSummary,
     ConversationDetail,
@@ -2139,6 +2140,22 @@ async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
     """Used by the console to push org-specific documents into the vector DB."""
     ingested_chunks = await _ingest_document(payload.filename, payload.text)
     return {"ingested_chunks": ingested_chunks}
+
+
+@app.post("/api/knowledge/remember")
+async def remember_chat_note(payload: RememberChatNoteRequest, user: dict = Depends(require_auth)):
+    """Lets an analyst save one Ask AI Q&A exchange into the knowledge base (e.g. after
+    describing a Cloudflare/Cortex XDR/Prisma finding and asking the AI to remember it). Goes
+    through the same _ingest_document path as a real doc upload, so it's chunked, embedded, and
+    scanned for structured IP/CIDR facts exactly like anything else in the knowledge base."""
+    filename = f"chat-note-{uuid.uuid4().hex[:8]}.md"
+    text = (
+        f"Saved from an Ask AI chat by {user['username']} on {datetime.now(timezone.utc).isoformat()}\n\n"
+        f"Q: {payload.question}\nA: {payload.answer}"
+    )
+    chunk_count = await _ingest_document(filename, text)
+    await audit.log_action(user["username"], "knowledge.remember", details={"filename": filename})
+    return {"filename": filename, "ingested_chunks": chunk_count}
 
 
 def _format_csv_row(row: dict) -> str:

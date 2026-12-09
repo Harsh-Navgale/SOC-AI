@@ -407,6 +407,9 @@ export const uploadKnowledgeDocs = (files) => {
   return requestMultipart('/knowledge/upload', formData)
 }
 
+export const rememberChatNote = (question, answer) =>
+  request('/knowledge/remember', { method: 'POST', body: JSON.stringify({ question, answer }) })
+
 export const listUsers = () => request('/users')
 export const createUser = (username, password, role) =>
   request('/users', { method: 'POST', body: JSON.stringify({ username, password, role }) })

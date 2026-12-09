@@ -10,7 +10,7 @@ import {
   getMonthlyBudgetCapSetting, setMonthlyBudgetCapSetting, getDebugDiagnostics,
   getAutoInvestigateConcurrencySetting, setAutoInvestigateConcurrencySetting,
   listConversations, getConversation, renameConversation, deleteConversation,
-  getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs,
+  getKnowledgeDocs, deleteKnowledgeDoc, uploadKnowledgeDocs, rememberChatNote,
 } from '../api.js'
 import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
@@ -38,15 +38,29 @@ function formatRelativeTime(iso) {
   return new Date(iso).toLocaleDateString()
 }
 
-function Message({ msg, currentUsername, showDebug }) {
+function Message({ msg, question, currentUsername, showDebug }) {
+  const { showToast } = useToast()
   const [showContext, setShowContext] = useState(false)
   const [showPrompt, setShowPrompt] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
 
   const handleCopyAnswer = () => {
     navigator.clipboard.writeText(msg.content)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
+  }
+
+  const handleRemember = () => {
+    setSaving(true)
+    rememberChatNote(question || '', msg.content)
+      .then(() => {
+        setSaved(true)
+        showToast('Saved to knowledge base.', 'success')
+      })
+      .catch((err) => showToast(err.message))
+      .finally(() => setSaving(false))
   }
 
   if (msg.role === 'user') {
@@ -89,6 +103,9 @@ function Message({ msg, currentUsername, showDebug }) {
             )}
             <button className="msg-copy" onClick={handleCopyAnswer} title="Copy answer">
               {copied ? 'Copied' : <IconCopy width={12} height={12} />}
+            </button>
+            <button className="msg-copy" onClick={handleRemember} disabled={saving || saved} title="Save this Q&A to the knowledge base">
+              {saved ? 'Saved' : saving ? 'Saving…' : 'Remember this'}
             </button>
           </div>
         )}
@@ -773,7 +790,15 @@ export default function AIChat({ startFrom, onStartConsumed } = {}) {
               about repeated SSH brute-force attempts from the same IP?"
             </div>
           )}
-          {!chatLoading && messages.map((msg, i) => <Message msg={msg} currentUsername={currentUsername} showDebug={showDebug} key={i} />)}
+          {!chatLoading && messages.map((msg, i) => (
+            <Message
+              msg={msg}
+              question={msg.role === 'assistant' ? messages[i - 1]?.content : undefined}
+              currentUsername={currentUsername}
+              showDebug={showDebug}
+              key={i}
+            />
+          ))}
           {sending && (
             <div className="chat-row assistant">
               <div className="msg-avatar assistant-avatar"><IconSparkle width={14} height={14} /></div>
