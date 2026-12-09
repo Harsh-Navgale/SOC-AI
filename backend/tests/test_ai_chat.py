@@ -25,6 +25,7 @@ def _fake_ask_ai_factory(captured, answer="ok", elapsed=0.5, sources=None, chunk
         captured["question"] = question
         captured["model"] = model
         captured["history"] = history
+        captured["incident_context"] = incident_context
         return {
             "answer": answer,
             "sources": sources or [],
@@ -148,6 +149,52 @@ def test_ask_with_unknown_conversation_id_returns_404(client, mock_db, monkeypat
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 404
+
+
+def test_ask_with_incident_id_builds_incident_context(client, mock_db, monkeypatch):
+    token = _login(client)
+    asyncio.run(mock_db["incidents"].insert_one({
+        "_id": "inc-1", "rule_description": "SSH brute force", "source_ip": "10.0.0.5",
+        "alert_count": 5, "max_level": 10, "mitre_tactics": [], "first_seen_iso": "x", "last_seen_iso": "y",
+    }))
+    captured = {}
+    monkeypatch.setattr("app.main.ask_ai", _fake_ask_ai_factory(captured))
+
+    resp = client.post(
+        "/api/ask", json={"question": "What should I do?", "incident_id": "inc-1"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    assert "SSH brute force" in captured["incident_context"]
+    convo = asyncio.run(mock_db["conversations"].find_one({"_id": resp.json()["conversation_id"]}))
+    assert convo["incident_id"] == "inc-1"
+
+
+def test_ask_followup_in_same_conversation_keeps_using_stored_incident_id(client, mock_db, monkeypatch):
+    # The frontend only sends incident_id when starting a new chat — every later message in
+    # that thread must keep getting the incident context from the conversation doc itself.
+    token = _login(client)
+    asyncio.run(mock_db["incidents"].insert_one({
+        "_id": "inc-1", "rule_description": "SSH brute force", "source_ip": "10.0.0.5",
+        "alert_count": 5, "max_level": 10, "mitre_tactics": [], "first_seen_iso": "x", "last_seen_iso": "y",
+    }))
+    captured = {}
+    monkeypatch.setattr("app.main.ask_ai", _fake_ask_ai_factory(captured))
+    first = client.post(
+        "/api/ask", json={"question": "What should I do?", "incident_id": "inc-1"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    conversation_id = first.json()["conversation_id"]
+
+    resp = client.post(
+        "/api/ask",
+        json={"question": "And after that?", "conversation_id": conversation_id},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    assert "SSH brute force" in captured["incident_context"]
 
 
 def test_list_conversations_shared_across_users(client, mock_db, monkeypatch):

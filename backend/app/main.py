@@ -60,7 +60,7 @@ from app.schemas import (
     DebugModeRequest,
     WazuhDiagnosticQueryRequest,
 )
-from app.rag import ask_ai, embed_text, collection, investigate_incident, embed_case_resolution
+from app.rag import ask_ai, embed_text, collection, investigate_incident, embed_case_resolution, build_incident_ask_context
 from app.scheduler import start_scheduler
 from app import scheduler as scheduler_module
 from app import debug_state, alerting, notifications, ai_usage, asset_cache, pipeline_settings, case_enrichment, eval_harness
@@ -1976,8 +1976,10 @@ async def ask(payload: AskRequest, user: dict = Depends(require_auth)):
             raise HTTPException(status_code=404, detail="Conversation not found")
         conversation_id = payload.conversation_id
         history = [{"role": m["role"], "content": m["content"]} for m in convo.get("messages", [])]
+        incident_id = convo.get("incident_id")
     else:
         conversation_id = str(uuid.uuid4())
+        incident_id = payload.incident_id
         await conversations.insert_one({
             "_id": conversation_id,
             "author": user["username"],
@@ -1986,9 +1988,16 @@ async def ask(payload: AskRequest, user: dict = Depends(require_auth)):
             "messages": [],
             "created_at": now,
             "updated_at": now,
+            "incident_id": incident_id,
         })
 
-    result = await ask_ai(payload.question, model=payload.model, history=history)
+    incident_context = ""
+    if incident_id:
+        incident = await incidents.find_one({"_id": incident_id})
+        if incident:
+            incident_context = build_incident_ask_context(incident, compute_risk_score(incident))
+
+    result = await ask_ai(payload.question, incident_context=incident_context, model=payload.model, history=history)
     await ai_usage.record(
         "ask_ai", result["model"], result.get("prompt_tokens", 0), result.get("completion_tokens", 0),
         cache_read_tokens=result.get("cache_read_tokens", 0), cache_write_tokens=result.get("cache_write_tokens", 0),

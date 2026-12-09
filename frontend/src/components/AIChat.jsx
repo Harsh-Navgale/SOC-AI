@@ -559,7 +559,7 @@ function ConversationRow({ conversation, active, editing, editValue, onEditValue
   )
 }
 
-export default function AIChat() {
+export default function AIChat({ startFrom, onStartConsumed } = {}) {
   const { showToast } = useToast()
   const { isAdmin } = useAuth()
   const debugMode = useDebugMode()
@@ -580,6 +580,7 @@ export default function AIChat() {
   const [chatLoading, setChatLoading] = useState(false)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [pendingIncidentId, setPendingIncidentId] = useState(null)
   const threadRef = useRef(null)
 
   const loadSidebar = () => {
@@ -606,14 +607,26 @@ export default function AIChat() {
     }
   }, [messages, sending, chatLoading])
 
+  useEffect(() => {
+    if (!startFrom) return
+    setActiveId(null)
+    setMessages([])
+    setInput(startFrom.question || 'What should I do about this incident?')
+    setPendingIncidentId(startFrom.incidentId)
+    onStartConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startFrom])
+
   const handleNewChat = () => {
     setActiveId(null)
     setMessages([])
     setInput('')
+    setPendingIncidentId(null)
   }
 
   const handleSelectConversation = (id) => {
     if (id === activeId) return
+    setPendingIncidentId(null)
     setChatLoading(true)
     getConversation(id)
       .then((convo) => {
@@ -657,7 +670,7 @@ export default function AIChat() {
     setSending(true)
 
     try {
-      const result = await askAI(question, { model: selectedModel, conversationId: activeId })
+      const result = await askAI(question, { model: selectedModel, conversationId: activeId, incidentId: pendingIncidentId })
       setMessages((prev) => [
         ...prev,
         {
@@ -673,6 +686,7 @@ export default function AIChat() {
         },
       ])
       if (!activeId) setActiveId(result.conversation_id)
+      setPendingIncidentId(null)
       loadSidebar()
     } catch (err) {
       setMessages((prev) => [...prev, { role: 'assistant', content: err.message, error: true }])

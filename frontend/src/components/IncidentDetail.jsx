@@ -4,7 +4,7 @@ import { useToast } from '../ToastContext.jsx'
 import { useAuth } from '../AuthContext.jsx'
 import { useDebugMode } from '../useDebugMode.js'
 import { SkeletonCard } from './Skeleton.jsx'
-import { IconClose, IconCopy, IconTrash, IconDownload } from './icons.jsx'
+import { IconClose, IconCopy, IconTrash, IconDownload, IconChat } from './icons.jsx'
 import { ThreatIntelCompact } from './threatIntelDisplay.jsx'
 import RiskBadge from './RiskBadge.jsx'
 
@@ -46,7 +46,7 @@ const DISPOSITION_OPTIONS = [
   { value: 'benign_positive', label: 'Benign positive' },
 ]
 
-export default function IncidentDetail({ incidentId, onClose }) {
+export default function IncidentDetail({ incidentId, onClose, onAskAi }) {
   const [incident, setIncident] = useState(null)
   const [noteText, setNoteText] = useState('')
   const [resolution, setResolution] = useState('')
@@ -166,6 +166,11 @@ export default function IncidentDetail({ incidentId, onClose }) {
         <div className="modal-header">
           <h2 id="incident-modal-title">{incident ? `${incident.rule_description} — ${incident.source_ip}` : 'Loading...'}</h2>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {incident && onAskAi && (
+              <button className="icon-btn" onClick={() => onAskAi(incidentId)} title="Ask AI about this incident">
+                <IconChat width={15} height={15} />
+              </button>
+            )}
             {incident && (
               <button className="icon-btn" onClick={() => window.print()} title="Export report (print to PDF)">
                 <IconDownload width={15} height={15} />

@@ -263,13 +263,14 @@ export const deleteExclusionRule = (id) => request(`/exclusion-rules/${id}`, { m
 
 export const getRuleHealth = () => request('/rule-health')
 
-export const askAI = (question, { model, conversationId } = {}) =>
+export const askAI = (question, { model, conversationId, incidentId } = {}) =>
   request('/ask', {
     method: 'POST',
     body: JSON.stringify({
       question,
       model: model || null,
       conversation_id: conversationId || null,
+      incident_id: incidentId || null,
     }),
   })
 

@@ -12,6 +12,7 @@ class AskRequest(BaseModel):
     question: str
     model: Optional[str] = None
     conversation_id: Optional[str] = None
+    incident_id: Optional[str] = None
 
 
 class IngestRequest(BaseModel):

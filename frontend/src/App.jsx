@@ -47,7 +47,14 @@ const TITLES = {
 function Dashboard() {
   const [tab, setTab] = useState('overview')
   const [selectedIncident, setSelectedIncident] = useState(null)
+  const [askAiStart, setAskAiStart] = useState(null)
   const { isAdmin } = useAuth()
+
+  const handleAskAi = (incidentId) => {
+    setSelectedIncident(null)
+    setAskAiStart({ incidentId, question: 'What should I do about this incident?' })
+    setTab('ai')
+  }
 
   return (
     <LiveConnectionProvider>
@@ -66,7 +73,7 @@ function Dashboard() {
               {tab === 'assets' && <AssetCoverage />}
               {tab === 's3' && <S3Inventory />}
               {tab === 'threat-intel' && <ThreatIntel />}
-              {tab === 'ai' && <AIChat />}
+              {tab === 'ai' && <AIChat startFrom={askAiStart} onStartConsumed={() => setAskAiStart(null)} />}
               {tab === 'health' && <SystemHealth />}
               {tab === 'users' && isAdmin && <UsersAdmin />}
               {tab === 'activity' && isAdmin && <AuditLog />}
@@ -79,7 +86,7 @@ function Dashboard() {
           </main>
         </div>
         {selectedIncident && (
-          <IncidentDetail incidentId={selectedIncident} onClose={() => setSelectedIncident(null)} />
+          <IncidentDetail incidentId={selectedIncident} onClose={() => setSelectedIncident(null)} onAskAi={handleAskAi} />
         )}
       </div>
     </LiveConnectionProvider>

@@ -647,6 +647,18 @@ def _incident_summary(incident: dict) -> str:
     )
 
 
+def build_incident_ask_context(incident: dict, risk: dict | None) -> str:
+    """Assembles the same per-field summaries investigate_incident() uses into one block for
+    Ask AI's incident_context, so an analyst opening a chat from an incident doesn't have to
+    retype its IPs/rule/asset. Skips threat intel and org context (both need a live call) —
+    opening a chat from an incident should stay instant, not trigger new API calls."""
+    parts = [_incident_summary(incident), f"Asset: {_asset_summary(incident.get('asset'))}", f"Risk: {_risk_summary(risk)}"]
+    verdict = (incident.get("investigation") or {}).get("verdict")
+    if verdict:
+        parts.append(f"Prior AI verdict: {verdict}")
+    return "\n".join(parts)
+
+
 def _asset_summary(asset: dict | None) -> str:
     if not asset:
         return "(no matching asset found in the S3 inventory)"
