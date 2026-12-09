@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from mongomock_motor import AsyncMongoMockClient
 
 from app import rag, bedrock_client, investigation_pipeline
 from app.rag import _threat_intel_summary, _parse_investigation, _unique_values_summary, _org_context_summary
@@ -54,6 +55,14 @@ def _no_fallback_model_by_default(monkeypatch):
     monkeypatch.setattr(rag.notifications, "create", fake_notify, raising=False)
     monkeypatch.setattr(rag.ws_manager, "broadcast", fake_notify, raising=False)
     rag._fallback_notified = False
+
+    # ask_ai() now also queries ask_ai_cache/structured_facts on every call — same reasoning as
+    # above, swap in a fresh in-memory Mongo so no test here needs to know about either unless
+    # it's specifically testing them.
+    mock_client = AsyncMongoMockClient()
+    mock_db = mock_client["test"]
+    monkeypatch.setattr(rag, "ask_ai_cache", mock_db["ask_ai_cache"])
+    monkeypatch.setattr(rag, "structured_facts", mock_db["structured_facts"])
 
 
 # ---- prompt-caching boundary (ask_ai's stable header vs _generate_bedrock) ----
@@ -115,6 +124,159 @@ def test_ask_ai_prompt_contains_the_cache_boundary_after_the_stable_header(monke
     assert "You are a Tier-2 SOC" in head
     assert "CONTEXT INPUTS" in tail
     assert "CONTEXT INPUTS" not in head
+
+
+# ---- ask_ai: answer cache ----
+
+def test_ask_ai_second_call_for_the_same_question_skips_bedrock_entirely(monkeypatch):
+    calls = {"embed": 0, "generate": 0}
+
+    async def fake_embed_text(text):
+        calls["embed"] += 1
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        calls["generate"] += 1
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    first = asyncio.run(rag.ask_ai("What is 1.1.1.1?"))
+    second = asyncio.run(rag.ask_ai("What is 1.1.1.1?"))
+
+    assert calls == {"embed": 1, "generate": 1}
+    assert second["answer"] == first["answer"]
+
+
+def test_ask_ai_cache_misses_on_a_different_question(monkeypatch):
+    calls = {"generate": 0}
+
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        calls["generate"] += 1
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    asyncio.run(rag.ask_ai("question one"))
+    asyncio.run(rag.ask_ai("question two"))
+
+    assert calls["generate"] == 2
+
+
+def test_ask_ai_cache_entry_older_than_the_ttl_is_not_reused(monkeypatch):
+    calls = {"generate": 0}
+
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        calls["generate"] += 1
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    asyncio.run(rag.ask_ai("stale question"))
+    key = rag._ask_ai_cache_key("stale question", None, "", None)
+    asyncio.run(rag.ask_ai_cache.update_one({"_id": key}, {"$set": {"cached_at": 0}}))
+
+    asyncio.run(rag.ask_ai("stale question"))
+
+    assert calls["generate"] == 2
+
+
+# ---- ask_ai: structured-facts exact-match lookup ----
+
+def test_structured_facts_for_question_returns_an_exact_ip_match():
+    asyncio.run(rag.structured_facts.insert_one({
+        "_id": "clients.csv:0:114.143.247.102", "key": "114.143.247.102", "is_cidr": False,
+        "source": "clients.csv", "row_text": "ip: 114.143.247.102 | office: Pune Office",
+    }))
+
+    result = asyncio.run(rag._structured_facts_for_question("what do we know about 114.143.247.102?"))
+
+    assert "Pune Office" in result
+
+
+def test_structured_facts_for_question_matches_an_ip_against_a_stored_cidr():
+    asyncio.run(rag.structured_facts.insert_one({
+        "_id": "wl.csv:0:163.116.199.0/24", "key": "163.116.199.0/24", "is_cidr": True,
+        "source": "wl.csv", "row_text": "range: 163.116.199.0/24 | client: Acme",
+    }))
+
+    result = asyncio.run(rag._structured_facts_for_question("is 163.116.199.5 allowed?"))
+
+    assert "Acme" in result
+
+
+def test_structured_facts_for_question_returns_empty_string_with_no_ip_in_question():
+    assert asyncio.run(rag._structured_facts_for_question("what should I do about this alert?")) == ""
+
+
+def test_ask_ai_prompt_includes_structured_facts_block_when_a_match_exists(monkeypatch):
+    captured = {}
+    asyncio.run(rag.structured_facts.insert_one({
+        "_id": "clients.csv:0:114.143.247.102", "key": "114.143.247.102", "is_cidr": False,
+        "source": "clients.csv", "row_text": "ip: 114.143.247.102 | office: Pune Office",
+    }))
+
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        captured["prompt"] = prompt
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    asyncio.run(rag.ask_ai("what about 114.143.247.102"))
+
+    assert "Structured facts" in captured["prompt"]
+    assert "Pune Office" in captured["prompt"]
+
+
+def test_ask_ai_prompt_omits_structured_facts_block_when_no_match(monkeypatch):
+    captured = {}
+
+    async def fake_embed_text(text):
+        return [0.1]
+
+    def fake_retrieve_context(embedding, n_results=4, exclude_source=None):
+        return "", [], [], []
+
+    async def fake_generate(prompt, model=None):
+        captured["prompt"] = prompt
+        return {"text": "answer", "model_used": "m", "prompt_tokens": 1, "completion_tokens": 1}
+
+    monkeypatch.setattr(rag, "embed_text", fake_embed_text)
+    monkeypatch.setattr(rag, "_retrieve_context", fake_retrieve_context)
+    monkeypatch.setattr(rag, "_generate", fake_generate)
+
+    asyncio.run(rag.ask_ai("general question with no ip"))
+
+    assert "Structured facts" not in captured["prompt"]
 
 
 # ---- ask_ai: must defer to the configured default model, never hardcode a fallback ----

@@ -1,3 +1,5 @@
+import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -14,12 +16,95 @@ from app.config import (
     DEFAULT_BEDROCK_EMBED_MODEL,
 )
 from app.ai_usage import estimate_cost
+from app.db import db, structured_facts
 from app import pipeline_settings, bedrock_client, notifications, ws_manager
 
 logger = logging.getLogger("soc.rag")
 
 chroma_client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
 collection = chroma_client.get_or_create_collection("org_knowledge")
+
+ask_ai_cache = db["ask_ai_cache"]
+# shortcut: TTL-only, no invalidation when a doc is re-ingested/deleted — a stale answer can
+# live for up to this long. Upgrade to clearing matching keys on knowledge.upload/delete if
+# that turns out to matter in practice.
+_ASK_AI_CACHE_TTL_SECONDS = 30 * 60
+
+_IP_CIDR_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+
+
+def _extract_ips_and_cidrs(text: str) -> list[tuple[str, bool]]:
+    """Own copy of main.py's helper of the same shape — this codebase duplicates small private
+    helpers across modules rather than share them (see case_enrichment.py's _extract_json_object
+    for the same reasoning)."""
+    found = []
+    for token in _IP_CIDR_RE.findall(text):
+        try:
+            ipaddress.ip_address(token)
+            found.append((token, False))
+            continue
+        except ValueError:
+            pass
+        try:
+            ipaddress.ip_network(token, strict=False)
+            found.append((token, True))
+        except ValueError:
+            pass
+    return found
+
+
+async def _structured_facts_for_question(question: str) -> str:
+    """Exact-match lookup against rows extracted from uploaded CSVs (main.py's
+    _structured_facts_for_csv) — a client/IP whitelist is a table, not prose, and belongs in a
+    direct lookup rather than at the mercy of semantic chunk retrieval."""
+    hits = _extract_ips_and_cidrs(question)
+    if not hits:
+        return ""
+
+    seen: set[str] = set()
+    matches: list[str] = []
+    exact_keys = [key for key, is_cidr in hits if not is_cidr]
+    if exact_keys:
+        async for doc in structured_facts.find({"key": {"$in": exact_keys}, "is_cidr": False}):
+            if doc["row_text"] not in seen:
+                seen.add(doc["row_text"])
+                matches.append(doc["row_text"])
+
+    queried_ips = [ipaddress.ip_address(key) for key, is_cidr in hits if not is_cidr]
+    if queried_ips:
+        async for doc in structured_facts.find({"is_cidr": True}):
+            try:
+                network = ipaddress.ip_network(doc["key"], strict=False)
+            except ValueError:
+                continue
+            if doc["row_text"] not in seen and any(ip in network for ip in queried_ips):
+                seen.add(doc["row_text"])
+                matches.append(doc["row_text"])
+
+    return "\n".join(matches)
+
+
+def _ask_ai_cache_key(question: str, model: str | None, incident_context: str, history: list[dict] | None) -> str:
+    payload = json.dumps(
+        {"q": question.strip().lower(), "m": model, "ic": incident_context, "h": history or []},
+        sort_keys=True, default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+async def _get_cached_answer(cache_key: str) -> dict | None:
+    cached = await ask_ai_cache.find_one({"_id": cache_key})
+    if cached and time.time() - cached.get("cached_at", 0) < _ASK_AI_CACHE_TTL_SECONDS:
+        return cached["result"]
+    return None
+
+
+async def _store_cached_answer(cache_key: str, result: dict) -> None:
+    await ask_ai_cache.update_one(
+        {"_id": cache_key},
+        {"$set": {"result": result, "cached_at": time.time()}},
+        upsert=True,
+    )
 
 
 async def embed_text(text: str) -> list[float]:
@@ -212,6 +297,11 @@ async def ask_ai(
 ) -> dict:
     started = time.perf_counter()
 
+    cache_key = _ask_ai_cache_key(question, model, incident_context, history)
+    cached_result = await _get_cached_answer(cache_key)
+    if cached_result is not None:
+        return {**cached_result, "elapsed_seconds": round(time.perf_counter() - started, 2)}
+
     try:
         query_embedding = await embed_text(_build_retrieval_query(question, history))
     except Exception as exc:
@@ -219,6 +309,11 @@ async def ask_ai(
         raise HTTPException(status_code=503, detail="AI embedding service unavailable")
 
     context, sources, chunks, _ = _retrieve_context(query_embedding)
+    structured_facts_text = await _structured_facts_for_question(question)
+    structured_block = (
+        f"\nStructured facts (exact match from uploaded data — authoritative for the specific IP/CIDR below, prefer this over Organization knowledge if they conflict):\n{_wrap_untrusted('structured-facts', structured_facts_text)}\n"
+        if structured_facts_text else ""
+    )
     history_block = _format_history(history)
 
     prompt = f"""You are a Tier-2 SOC (Security Operations Center) analyst assistant embedded in an internal incident-response platform.
@@ -262,7 +357,7 @@ CONTEXT INPUTS
 
 Organization knowledge:
 {_wrap_untrusted("org-knowledge", context)}
-
+{structured_block}
 Incident context:
 {_wrap_untrusted("incident-context", incident_context)}
 
@@ -290,7 +385,7 @@ Answer:"""
 
     cache_read_tokens = result.get("cache_read_tokens", 0)
     cache_write_tokens = result.get("cache_write_tokens", 0)
-    return {
+    response = {
         "answer": result["text"].strip(),
         "sources": sources,
         "context_chunks": [{"source": s, "text": c} for s, c in zip(sources, chunks)],
@@ -306,6 +401,8 @@ Answer:"""
             cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
         ),
     }
+    await _store_cached_answer(cache_key, response)
+    return response
 
 
 _BULLET_RE = re.compile(r"^([-*•]|\d+[.)])\s*(.+)$")

@@ -1,6 +1,7 @@
+import asyncio
 from unittest.mock import MagicMock
 
-from app.main import _chunk_text
+from app.main import _chunk_text, _extract_ips_and_cidrs, _structured_facts_for_csv
 
 
 def _login(client, username="admin", password="test-password"):
@@ -137,3 +138,90 @@ def test_ingest_chunks_overlap_so_boundary_text_isnt_split_across_both(client, m
     # chunk1 covers text[650:900] (step=800-150), so the shared 150-char overlap with chunk0's
     # tail sits at chunk1's start, not its end.
     assert documents[1][:150] == text[650:800]
+
+
+def test_extract_ips_and_cidrs_finds_a_bare_ip_inside_surrounding_text():
+    assert _extract_ips_and_cidrs("114.143.247.102 ( Pune Office )") == [("114.143.247.102", False)]
+
+
+def test_extract_ips_and_cidrs_finds_a_cidr():
+    assert _extract_ips_and_cidrs("allowed range: 163.116.199.0/24") == [("163.116.199.0/24", True)]
+
+
+def test_extract_ips_and_cidrs_rejects_out_of_range_octets():
+    # Shaped like an IP but not a valid one — must not slip through as a false positive.
+    assert _extract_ips_and_cidrs("version 999.999.999.999 build") == []
+
+
+def test_structured_facts_for_csv_extracts_one_fact_per_distinct_ip():
+    raw = "ip,office\n114.143.247.102,Pune Office\n103.231.42.170,Mumbai Region\n"
+
+    facts = _structured_facts_for_csv("clients.csv", raw)
+
+    keys = {f["key"] for f in facts}
+    assert keys == {"114.143.247.102", "103.231.42.170"}
+    assert all(f["source"] == "clients.csv" and not f["is_cidr"] for f in facts)
+    pune_fact = next(f for f in facts if f["key"] == "114.143.247.102")
+    assert "Pune Office" in pune_fact["row_text"]
+
+
+def test_structured_facts_for_csv_returns_nothing_for_a_row_with_no_ip():
+    assert _structured_facts_for_csv("notes.csv", "note\njust some text, no addresses here\n") == []
+
+
+def test_upload_knowledge_docs_csv_populates_structured_facts(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+
+    token = _login(client)
+    csv_bytes = b"ip,office\n114.143.247.102,Pune Office\n"
+    resp = client.post(
+        "/api/knowledge/upload",
+        headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("clients.csv", csv_bytes, "text/csv"))],
+    )
+
+    assert resp.status_code == 200
+    fact = asyncio.run(mock_db["structured_facts"].find_one({"key": "114.143.247.102"}))
+    assert fact is not None
+    assert fact["source"] == "clients.csv"
+    assert "Pune Office" in fact["row_text"]
+
+
+def test_upload_knowledge_docs_csv_reingestion_drops_facts_no_longer_present(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+    token = _login(client)
+
+    client.post(
+        "/api/knowledge/upload", headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("clients.csv", b"ip,office\n114.143.247.102,Pune Office\n", "text/csv"))],
+    )
+    client.post(
+        "/api/knowledge/upload", headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("clients.csv", b"ip,office\n103.231.42.170,Mumbai Region\n", "text/csv"))],
+    )
+
+    assert asyncio.run(mock_db["structured_facts"].find_one({"key": "114.143.247.102"})) is None
+    assert asyncio.run(mock_db["structured_facts"].find_one({"key": "103.231.42.170"})) is not None
+
+
+def test_delete_knowledge_doc_also_clears_structured_facts_for_that_source(client, mock_db, monkeypatch):
+    fake_collection = MagicMock()
+    fake_collection.get.return_value = {"ids": ["clients.csv-0"]}
+    monkeypatch.setattr("app.main.collection", fake_collection)
+    monkeypatch.setattr("app.main.embed_text", _fake_embed_text)
+    token = _login(client)
+
+    client.post(
+        "/api/knowledge/upload", headers={"Authorization": f"Bearer {token}"},
+        files=[("files", ("clients.csv", b"ip,office\n114.143.247.102,Pune Office\n", "text/csv"))],
+    )
+    assert asyncio.run(mock_db["structured_facts"].find_one({"key": "114.143.247.102"})) is not None
+
+    resp = client.delete("/api/knowledge?filename=clients.csv", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    assert asyncio.run(mock_db["structured_facts"].find_one({"key": "114.143.247.102"})) is None

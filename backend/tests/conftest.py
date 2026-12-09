@@ -66,6 +66,9 @@ def mock_db(monkeypatch):
     monkeypatch.setattr("app.eval_harness.incidents", db["incidents"])
     monkeypatch.setattr("app.eval_harness.eval_reports", db["eval_reports"])
     monkeypatch.setattr("app.ti_whitelist.whitelist", db["threat_intel_whitelist"])
+    monkeypatch.setattr("app.main.structured_facts", db["structured_facts"])
+    monkeypatch.setattr("app.rag.structured_facts", db["structured_facts"])
+    monkeypatch.setattr("app.rag.ask_ai_cache", db["ask_ai_cache"])
 
     asyncio.run(db["users"].insert_one({
         "_id": "admin",

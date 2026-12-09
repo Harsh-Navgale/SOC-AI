@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import logging
 import os
 import queue
@@ -30,7 +31,7 @@ from app.auth import (
     bearer_scheme,
 )
 from fastapi.security import HTTPAuthorizationCredentials
-from app.db import raw_alerts, incidents, users, conversations, system_heartbeats, ensure_indexes
+from app.db import raw_alerts, incidents, users, conversations, system_heartbeats, structured_facts, ensure_indexes
 from app.schemas import (
     AskRequest,
     AskResponse,
@@ -2121,6 +2122,22 @@ async def ingest(payload: IngestRequest, _user: dict = Depends(require_auth)):
     return {"ingested_chunks": ingested_chunks}
 
 
+def _format_csv_row(row: dict) -> str:
+    """One self-describing "col: value | col: value" line for a single parsed CSV row."""
+    parts = []
+    for k, v in row.items():
+        if not str(v).strip():
+            continue
+        # parse_csv_rows names a blank source header "" (first occurrence) or "_N"
+        # (later ones), and a column beyond the header's width "extra_N" — none of those
+        # are real column names, just placeholders for a source file with a sparse/ragged
+        # header row. Labeling a value with one of these ("_1: foo") is pure noise; the
+        # bare value is strictly more useful to both the embedding and the reader.
+        is_placeholder = k == "" or re.fullmatch(r"_\d+", k) or re.fullmatch(r"extra_\d+", k)
+        parts.append(str(v) if is_placeholder else f"{k}: {v}")
+    return " | ".join(parts)
+
+
 def _csv_text_for_ingestion(raw_text: str) -> str:
     """Converts parsed CSV rows into one self-describing "col: value | col: value" line per
     row, blank-line-separated — each row becomes its own paragraph for _chunk_text() to split
@@ -2128,24 +2145,50 @@ def _csv_text_for_ingestion(raw_text: str) -> str:
     (unlike feeding the raw CSV text straight through, which has no blank lines at all and
     would get hard-sliced by character count like the IP/CIDR whitelist case _chunk_text's
     label-carrying was built for — except a CSV row has no natural "label" line of its own)."""
-    rows = parse_csv_rows(raw_text)
-    lines = []
-    for row in rows:
-        parts = []
-        for k, v in row.items():
-            if not str(v).strip():
-                continue
-            # parse_csv_rows names a blank source header "" (first occurrence) or "_N"
-            # (later ones), and a column beyond the header's width "extra_N" — none of those
-            # are real column names, just placeholders for a source file with a sparse/ragged
-            # header row. Labeling a value with one of these ("_1: foo") is pure noise; the
-            # bare value is strictly more useful to both the embedding and the reader.
-            is_placeholder = k == "" or re.fullmatch(r"_\d+", k) or re.fullmatch(r"extra_\d+", k)
-            parts.append(str(v) if is_placeholder else f"{k}: {v}")
-        line = " | ".join(parts)
-        if line:
-            lines.append(line)
+    lines = [line for row in parse_csv_rows(raw_text) if (line := _format_csv_row(row))]
     return "\n\n".join(lines)
+
+
+_IP_CIDR_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
+
+
+def _extract_ips_and_cidrs(text: str) -> list[tuple[str, bool]]:
+    """Finds IP/CIDR-looking substrings in free text (a cell may read "114.143.247.102 ( Pune
+    Office )", not a bare IP) and validates each with ipaddress rather than trusting the regex
+    shape alone, so an out-of-range octet or a version-number-shaped string doesn't match."""
+    found = []
+    for token in _IP_CIDR_RE.findall(text):
+        try:
+            ipaddress.ip_address(token)
+            found.append((token, False))
+            continue
+        except ValueError:
+            pass
+        try:
+            ipaddress.ip_network(token, strict=False)
+            found.append((token, True))
+        except ValueError:
+            pass
+    return found
+
+
+def _structured_facts_for_csv(filename: str, raw_text: str) -> list[dict]:
+    """Extracts one fact per distinct IP/CIDR found in a CSV's rows, each carrying the row's
+    full formatted text — so a direct lookup by IP (see rag.py's ask_ai) gets the exact row
+    (e.g. "114.143.247.102 ( Pune Office )") instead of relying on semantic chunk retrieval for
+    data that is really an exact-match table, not prose. See PRODUCTION.md for why this exists:
+    a CSV row flattened into an embedded chunk has no guaranteed attribution past that chunk."""
+    facts: dict[str, dict] = {}
+    for idx, row in enumerate(parse_csv_rows(raw_text)):
+        row_text = _format_csv_row(row)
+        if not row_text:
+            continue
+        for key, is_cidr in _extract_ips_and_cidrs(row_text):
+            fact_id = f"{filename}:{idx}:{key}"
+            facts[fact_id] = {
+                "_id": fact_id, "key": key, "is_cidr": is_cidr, "source": filename, "row_text": row_text,
+            }
+    return list(facts.values())
 
 
 @app.post("/api/knowledge/upload")
@@ -2162,6 +2205,16 @@ async def upload_knowledge_docs(files: list[UploadFile] = File(...), admin: dict
         raw = await f.read()
         text = raw.decode("utf-8", errors="ignore")
         if f.filename.lower().endswith(".csv"):
+            # Re-extracting from scratch rather than updating in place: a re-uploaded CSV may
+            # have dropped an IP/CIDR that was in the old version, and a stale fact would keep
+            # answering for a value the source file no longer lists.
+            facts = _structured_facts_for_csv(f.filename, text)
+            await structured_facts.delete_many({"source": f.filename})
+            if facts:
+                await structured_facts.bulk_write(
+                    [UpdateOne({"_id": fact["_id"]}, {"$set": fact}, upsert=True) for fact in facts],
+                    ordered=False,
+                )
             text = _csv_text_for_ingestion(text)
         chunk_count = await _ingest_document(f.filename, text)
         results.append({"filename": f.filename, "ingested_chunks": chunk_count})
@@ -2192,5 +2245,6 @@ async def delete_knowledge_doc(filename: str, admin: dict = Depends(require_admi
     if not existing["ids"]:
         raise HTTPException(status_code=404, detail=f"No ingested chunks found for {filename!r}")
     collection.delete(where={"source": filename})
+    await structured_facts.delete_many({"source": filename})
     await audit.log_action(admin["username"], "knowledge.delete", details={"filename": filename, "chunks_deleted": len(existing["ids"])})
     return {"deleted_chunks": len(existing["ids"])}

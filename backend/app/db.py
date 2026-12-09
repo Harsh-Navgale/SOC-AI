@@ -16,6 +16,7 @@ conversations = db["conversations"]
 notifications = db["notifications"]
 ai_usage = db["ai_usage"]
 system_settings = db["system_settings"]
+structured_facts = db["structured_facts"]
 
 
 async def ensure_indexes():
@@ -34,4 +35,6 @@ async def ensure_indexes():
     await notifications.create_index([("user", 1), ("read", 1)])
     await notifications.create_index("created_at")
     await ai_usage.create_index("created_at")
+    await structured_facts.create_index("key")
+    await structured_facts.create_index("source")
     logger.info("Mongo indexes ensured (retention=%sd)", RAW_ALERT_RETENTION_DAYS)
