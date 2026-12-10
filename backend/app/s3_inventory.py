@@ -5,7 +5,7 @@ import re
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 
 from app import aws_session
 from app.csv_utils import parse_csv_rows, find_field
@@ -97,15 +97,21 @@ def _client():
         # Dashboard session absent/expired (it's in-memory only and doesn't survive a backend
         # restart) — fall back to permanent .env credentials, same precedence bedrock_client.py's
         # _apply_credentials() already uses for Bedrock.
-        if not (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY):
-            raise S3CredentialsRequired("AWS session not connected or expired")
-        kwargs = {
-            "aws_access_key_id": AWS_ACCESS_KEY_ID,
-            "aws_secret_access_key": AWS_SECRET_ACCESS_KEY,
-            "region_name": AWS_DEFAULT_REGION,
-        }
-        if AWS_SESSION_TOKEN:
-            kwargs["aws_session_token"] = AWS_SESSION_TOKEN
+        if AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY:
+            kwargs = {
+                "aws_access_key_id": AWS_ACCESS_KEY_ID,
+                "aws_secret_access_key": AWS_SECRET_ACCESS_KEY,
+                "region_name": AWS_DEFAULT_REGION,
+            }
+            if AWS_SESSION_TOKEN:
+                kwargs["aws_session_token"] = AWS_SESSION_TOKEN
+        else:
+            # Neither set — pass no explicit keys at all so boto3's own default credential
+            # chain gets a chance to run, which is what actually discovers an EC2 instance
+            # profile role via IMDS. Passing explicit (even absent/empty) key kwargs would
+            # short-circuit that chain, which is why this branch used to hard-fail with
+            # S3CredentialsRequired instead of ever reaching an attached instance role.
+            kwargs = {"region_name": AWS_DEFAULT_REGION}
     else:
         region = creds.get("region") or AWS_DEFAULT_REGION
         kwargs = {
@@ -201,6 +207,12 @@ def _fetch_sync() -> list[dict]:
         logger.info("Fetching S3 inventory object: s3://%s/%s", S3_INVENTORY_BUCKET, key)
         obj = s3.get_object(Bucket=S3_INVENTORY_BUCKET, Key=key)
         raw = obj["Body"].read()
+    except NoCredentialsError as exc:
+        # _client() now always lets boto3's default chain run when no dashboard session or
+        # .env keys are set, so this is the genuine "nothing worked, not even an EC2 instance
+        # role" case — translate it to the same exception main.py's status endpoints already
+        # catch to show "Connect AWS" cleanly, instead of a raw 500.
+        raise S3CredentialsRequired("No AWS credentials found (no session, .env keys, or instance role)") from exc
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
         if code in _AUTH_ERROR_CODES:
