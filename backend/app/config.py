@@ -53,6 +53,12 @@ AWS_BEARER_TOKEN_BEDROCK = os.getenv("AWS_BEARER_TOKEN_BEDROCK", "") or None
 # Optional: point at a self-hosted S3-compatible endpoint (MinIO, etc.) instead of real AWS.
 # Leave unset for real AWS S3 — this only matters for non-AWS or local S3-compatible setups.
 AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL", "") or None
+# Optional: have a cron/script on the EC2 host (which has normal, uncontainerized access to
+# the instance role) pull the inventory object down to a bind-mounted path, and have the
+# backend just read that file — sidesteps IMDS being unreachable from inside Docker (common
+# when IMDSv2's default hop limit of 1 blocks a container's extra network hop). When set,
+# this takes priority over fetching from S3 directly.
+S3_INVENTORY_LOCAL_PATH = os.getenv("S3_INVENTORY_LOCAL_PATH", "")
 S3_INVENTORY_BUCKET = os.getenv("S3_INVENTORY_BUCKET", "")
 S3_INVENTORY_PREFIX = os.getenv("S3_INVENTORY_PREFIX", "")
 S3_INVENTORY_KEY = os.getenv("S3_INVENTORY_KEY", "")

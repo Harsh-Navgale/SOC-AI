@@ -10,6 +10,7 @@ from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from app import aws_session
 from app.csv_utils import parse_csv_rows, find_field
 from app.config import (
+    S3_INVENTORY_LOCAL_PATH,
     S3_INVENTORY_BUCKET,
     S3_INVENTORY_PREFIX,
     S3_INVENTORY_KEY,
@@ -198,41 +199,55 @@ def _extract_ip(record: dict) -> str | None:
 
 
 def _fetch_sync() -> list[dict]:
-    if not S3_INVENTORY_BUCKET:
-        raise S3NotConfigured("S3_INVENTORY_BUCKET is not set")
+    if S3_INVENTORY_LOCAL_PATH:
+        # A host-side cron/script already pulled the object down to this bind-mounted path —
+        # skip boto3/_client() entirely, so this mode never needs AWS credentials reachable
+        # from inside the container at all (sidesteps the IMDS-hop-limit problem).
+        try:
+            with open(S3_INVENTORY_LOCAL_PATH, "rb") as f:
+                raw = f.read()
+        except OSError as exc:
+            raise S3CredentialsRequired(
+                f"S3_INVENTORY_LOCAL_PATH is set to {S3_INVENTORY_LOCAL_PATH!r} but it couldn't be read: {exc}"
+            ) from exc
+        key = S3_INVENTORY_LOCAL_PATH
+        logger.info("Reading S3 inventory from local path: %s", key)
+    else:
+        if not S3_INVENTORY_BUCKET:
+            raise S3NotConfigured("S3_INVENTORY_BUCKET is not set")
 
-    s3 = _client()
-    try:
-        key = S3_INVENTORY_KEY or _pick_latest_key(s3, S3_INVENTORY_BUCKET, S3_INVENTORY_PREFIX)
-        logger.info("Fetching S3 inventory object: s3://%s/%s", S3_INVENTORY_BUCKET, key)
-        obj = s3.get_object(Bucket=S3_INVENTORY_BUCKET, Key=key)
-        raw = obj["Body"].read()
-    except NoCredentialsError as exc:
-        # _client() now always lets boto3's default chain run when no dashboard session or
-        # .env keys are set, so this is the genuine "nothing worked, not even an EC2 instance
-        # role" case — translate it to the same exception main.py's status endpoints already
-        # catch to show "Connect AWS" cleanly, instead of a raw 500.
-        raise S3CredentialsRequired("No AWS credentials found (no session, .env keys, or instance role)") from exc
-    except ClientError as exc:
-        code = exc.response.get("Error", {}).get("Code", "")
-        if code in _AUTH_ERROR_CODES:
-            # The stored credentials are proven bad — clear them now so the next status
-            # check (and the frontend's "reconnect" prompt) reflects reality immediately,
-            # rather than waiting out the rest of the 12h window on a dead session.
-            aws_session.clear_credentials()
-            logger.warning("AWS rejected the stored credentials (%s); session cleared", code)
-            raise S3AuthenticationFailed(f"AWS rejected the credentials: {code}") from exc
-        logger.warning("S3 inventory fetch failed: %s", exc)
-        raise
-    except BotoCoreError as exc:
-        logger.warning("S3 inventory fetch failed: %s", exc)
-        raise
+        s3 = _client()
+        try:
+            key = S3_INVENTORY_KEY or _pick_latest_key(s3, S3_INVENTORY_BUCKET, S3_INVENTORY_PREFIX)
+            logger.info("Fetching S3 inventory object: s3://%s/%s", S3_INVENTORY_BUCKET, key)
+            obj = s3.get_object(Bucket=S3_INVENTORY_BUCKET, Key=key)
+            raw = obj["Body"].read()
+        except NoCredentialsError as exc:
+            # _client() now always lets boto3's default chain run when no dashboard session or
+            # .env keys are set, so this is the genuine "nothing worked, not even an EC2 instance
+            # role" case — translate it to the same exception main.py's status endpoints already
+            # catch to show "Connect AWS" cleanly, instead of a raw 500.
+            raise S3CredentialsRequired("No AWS credentials found (no session, .env keys, or instance role)") from exc
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code in _AUTH_ERROR_CODES:
+                # The stored credentials are proven bad — clear them now so the next status
+                # check (and the frontend's "reconnect" prompt) reflects reality immediately,
+                # rather than waiting out the rest of the 12h window on a dead session.
+                aws_session.clear_credentials()
+                logger.warning("AWS rejected the stored credentials (%s); session cleared", code)
+                raise S3AuthenticationFailed(f"AWS rejected the credentials: {code}") from exc
+            logger.warning("S3 inventory fetch failed: %s", exc)
+            raise
+        except BotoCoreError as exc:
+            logger.warning("S3 inventory fetch failed: %s", exc)
+            raise
 
     if raw.startswith(_ZIP_MAGIC):
         raise S3UnsupportedFileType(
-            f"s3://{S3_INVENTORY_BUCKET}/{key} is a binary ZIP-based file (e.g. .xlsx), not "
-            f"{S3_INVENTORY_FORMAT!r} — check S3_INVENTORY_KEY/S3_INVENTORY_PREFIX and "
-            f"S3_INVENTORY_FORMAT against what's actually in the bucket"
+            f"{key} is a binary ZIP-based file (e.g. .xlsx), not {S3_INVENTORY_FORMAT!r} — check "
+            f"S3_INVENTORY_KEY/S3_INVENTORY_PREFIX/S3_INVENTORY_LOCAL_PATH and S3_INVENTORY_FORMAT "
+            f"against what's actually there"
         )
 
     records = _parse_body(raw, S3_INVENTORY_FORMAT)

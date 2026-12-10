@@ -51,6 +51,11 @@ services:
     env_file: .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    volumes:
+      # Optional, only used when S3_INVENTORY_LOCAL_PATH is set in .env: a host-side
+      # cron/script (normal, uncontainerized AWS access — no IMDS-from-Docker issues) writes
+      # the inventory object here; mounted read-only since the backend only ever reads it.
+      - /opt/soc-ai/s3-inventory-data:/data/s3-inventory:ro
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health', timeout=3)\" || exit 1"]
       interval: 15s
